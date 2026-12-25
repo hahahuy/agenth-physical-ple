@@ -1,0 +1,9 @@
+# Keep submission/ spotless and NEVER ignore artifacts/!
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.env
+.DS_Store
+Thumbs.db

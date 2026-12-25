@@ -1,0 +1,4 @@
+# Pin exact versions before final Stage 1 submission (tested with kit check --rebuild)
+openai>=1.70.0,<2.0.0
+websockets>=14.0,<16.0
+httpx>=0.28.0,<1.0.0
