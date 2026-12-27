@@ -170,6 +170,12 @@ def format_manifest(
         + ", ".join(f["path"] for f in superseded[:8])
     )
 
+  lines.append(
+      "- **Obligations Ledger Rule:** As you inspect project files/MCP apps, maintain a single persistent "
+      "`/tmp/obligations_ledger.md` listing EVERY governing requirement, code clause, table/figure requirement, "
+      "and hard safety/drift/capacity limit (with exact `file:page` citation and units) so zero constraints are "
+      "dropped across long trajectories or context compaction."
+  )
   lines.append("- All workspace files (path | size):")
   for f in files:
     row = f"  {f['path']} ({f['size']:,} B)"

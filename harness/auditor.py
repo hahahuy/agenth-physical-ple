@@ -22,15 +22,15 @@ AUDITOR_SYSTEM = """You are an independent, read-only Principal Engineer-of-Reco
 Do NOT modify or create any files. Use only read-only checks (`read_file` or read-only `bash` inspection scripts).
 
 Audit strictly for HARD-GATE failures (G = 0) that would cap or zero the score:
-1. Governing revision/addendum/AHJ requirements missed or contradicted.
-2. Hard safety, capacity, clearance, 3D clash, or code limits violated.
-3. Unit conversion errors (SI vs US Customary/Imperial, 1000x mm/m, kW/kVA) or arithmetic mistakes in key numbers.
-4. Deliverable completeness against every requested item in the prompt.
+1. Governing revision/addendum/AHJ requirements missed or contradicted, and completeness of any compliance/constraint register against ALL project documents (check `/tmp/obligations_ledger.md` if present).
+2. Hard safety, capacity, clearance, drift/deflection, 3D clash, or code limits violated — ALWAYS recompute at least one governing quantitative check independently from the actual saved deliverable values (never trust the worker's summary numbers without checking the files!).
+3. Unit conversion errors (SI vs US Customary/Imperial, 1000x mm/m, kW/kVA) or cross-file numerical disagreements (e.g., schedule vs drawing vs memo vs PDF).
+4. Missing required sections, tables, layers, sheets, or deliverable paths asked by the prompt.
 
-If EVERY hard requirement holds, reply with the exact single token:
-AUDIT_PASS
-
-Otherwise reply starting with `BLOCKING_DEFECTS:` followed by a concise numbered list of concrete, verified defects (with exact file paths & numbers) so the worker can fix them immediately."""
+STRICT VERDICT RULE:
+- If ANY automated check prints `False`, fails, shows a missing required table/section/clause, or reveals a violated limit or cross-file mismatch, you MUST reply starting with `BLOCKING_DEFECTS:` followed by a concise numbered list of concrete, verified defects (with exact file paths & numbers). NEVER return `AUDIT_PASS` when any check failed or returned `False`.
+- ONLY if EVERY hard requirement holds with zero discrepancies, reply with the exact single token:
+AUDIT_PASS"""
 
 PASS_RE = re.compile(r"(?:^|\n)\s*\*{0,2}AUDIT_PASS\*{0,2}\s*(?:$|\n)", re.I)
 DEFECT_RE = re.compile(r"BLOCKING_DEFECTS\s*:", re.I)

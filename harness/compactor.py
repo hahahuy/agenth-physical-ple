@@ -23,7 +23,7 @@ Write a dense, lossless **Structured Engineering State Ledger** so work continue
 
 1. **Verified Numerical & Specification Ledger:** Exact extracted parameters, load cases, dimensions, material properties, capacities, tolerances, code clauses (ASCE/AISC/NEC/ASHRAE/NFPA/etc.), and their verbatim source (`file:page` or `sheet!cell`). Preserve exact units!
 2. **Evidence Coverage Map:** Which workspace files, drawing sheets, spreadsheets, and MCP tools have ALREADY been inspected (including confirmed irrelevant files) versus which remain unread.
-3. **Active Hard Constraints & Revision Precedence (G = 1):** Every non-negotiable safety, clearance, clash, code, or revision-override rule (`AHJ > Addendum > RFI > IFC > Bid`) that MUST hold in the final deliverable.
+3. **Active Hard Constraints & Revision Precedence (G = 1):** Every non-negotiable safety, clearance, clash, code, or revision-override rule (`AHJ > Addendum > RFI > IFC > Bid`) that MUST hold in the final deliverable. Cite `/tmp/obligations_ledger.md` if present and carry forward any unrecorded obligations verbatim.
 4. **Deliverable State & Next Deterministic Actions:** Exact container paths of every deliverable file created or modified so far, what checks passed/failed, and the exact next steps to complete and verify before finishing.
 
 Be concise, exact, and factual—never round or drop units."""
