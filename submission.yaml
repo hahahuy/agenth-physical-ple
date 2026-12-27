@@ -1,7 +1,9 @@
-# PLE Submission Manifest (Scaffold — finalize model_api & env in Sprint 1)
-# Allowed models: run `uv --project vendor/ple-kit run python -m kit models`
+# AgentHPhysical — Base Architecture A (PLE Serve Protocol v1)
+# Upstream protocol/loop base: google-research/ple/sample_submissions/custom-openai (Apache-2.0)
+# Flexible Stage 2 target: switch cleanly between `google-cloud/gemini-helium` and `google-cloud/gemini-4-neon`
+# via `python3 scripts/ple_ops.py switch-model helium|neon`.
 name: agenth-physical
-model_api: google-cloud/gemini-4-neon
+model_api: google-cloud/gemini-helium
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
@@ -10,3 +12,17 @@ env:
   LOG_LEVEL: "info"
   REASONING_EFFORT: "xhigh"
   MAX_OUTPUT_TOKENS: "32000"
+  # Sweet-spot compaction band (140k-160k) to prevent >200k Context Rot & 2x surcharge
+  COMPACT_AT_TOKENS: "150000"
+  # Staged Architecture A ablation flags (toggleable for Stage 1 controlled ablations)
+  PLE_ENABLE_RECON: "0"
+  PLE_ENABLE_VISION_GUARD: "0"
+  PLE_ENABLE_PROBE: "0"
+  PLE_ENABLE_ROLLBACK: "0"
+  PLE_ENABLE_EOR_AUDIT: "0"
+  PLE_ENABLE_PHASED_EFFORT: "0"
+  # Thread hygiene inside 2-CPU / 4-GB serve container
+  PYTHONDONTWRITEBYTECODE: "1"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
