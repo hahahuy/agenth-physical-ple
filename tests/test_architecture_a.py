@@ -19,8 +19,13 @@ from harness.auditor import parse_audit_verdict, should_run_auditor
 from harness.compactor import CreationTimeOffloader
 from harness.effort import PhasedEffortController, downgrade_effort_on_error
 from harness.guards import ThrashBreaker, check_anti_stub_write
-from harness.probe import PROBE_CONTAINER_SCRIPT, ProbeReport
-from harness.recon import RECON_CONTAINER_SCRIPT, extract_deliverable_hints, format_manifest
+from harness.probe import PROBE_CONTAINER_SCRIPT, ProbeReport, run_deterministic_probe
+from harness.recon import (
+    RECON_CONTAINER_SCRIPT,
+    extract_deliverable_hints,
+    format_manifest,
+    run_phase0_recon,
+)
 from harness.vision import ReadDeduplicator, check_binary_read_guard
 
 
@@ -60,6 +65,49 @@ class TestStage1M1ReconAndVision(unittest.TestCase):
             manifest = format_manifest(data, "Deliver /app/output/submission.zip", mcp_names=["apps"])
             self.assertIn("AHJ_LETTER", manifest)
             self.assertIn("Local MCP servers active: apps", manifest)
+
+    def test_async_recon_and_probe_execute_via_real_bash(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "RFI_01.txt").write_text("Use ASCE 7-22\n", encoding="utf-8")
+
+            class LocalBashSession:
+                workdir = str(root)
+                logs: list[str] = []
+
+                async def write_file(self, path: str, content: str, append: bool = False) -> int:
+                    p = Path(path)
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    mode = "a" if append else "w"
+                    with open(p, mode, encoding="utf-8") as fh:
+                        fh.write(content)
+                    return len(content)
+
+                async def exec(self, command: str, timeout_sec: int = 60) -> dict:
+                    r = subprocess.run(
+                        ["/bin/bash", "-c", command],
+                        cwd=self.workdir,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout_sec,
+                    )
+                    return {"exit_code": r.returncode, "output": r.stdout + r.stderr}
+
+                async def log(self, msg: str) -> None:
+                    self.logs.append(msg)
+
+            sess = LocalBashSession()
+            manifest, data = asyncio.run(
+                run_phase0_recon(sess, f"Write {root}/out.py", mcp_names=[])
+            )
+            self.assertEqual(data["file_count"], 1)
+            self.assertIn("RFI_01.txt", manifest)
+
+            (root / "out.py").write_text("x = 1\n", encoding="utf-8")
+            rep = asyncio.run(
+                run_deterministic_probe(sess, f"Write {root}/out.py", "Delivered out.py cleanly.")
+            )
+            self.assertTrue(rep.passed, msg=f"Unexpected probe defects: {rep.blocking_defects}")
 
     def test_vision_binary_guard_and_dedup(self) -> None:
         self.assertIsNotNone(check_binary_read_guard("/app/drawings/E-101.pdf"))

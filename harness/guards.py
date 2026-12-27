@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from typing import Any
 
 STUB_PATTERNS = re.compile(
@@ -63,7 +64,7 @@ class ThrashBreaker:
 
 _SNAPSHOT_SAVE_SCRIPT = r"""
 import json, os, shutil, sys
-req = json.loads(sys.argv[1])
+req = json.load(open(sys.argv[1], encoding="utf-8")) if os.path.isfile(sys.argv[1]) else json.loads(sys.argv[1])
 snap_dir = req["snap_dir"]
 paths = req["paths"]
 if os.path.exists(snap_dir):
@@ -123,13 +124,12 @@ class VerifiedRollbackManager:
     if self.best_defect_count is not None and defect_count > self.best_defect_count:
       return False
     payload = json.dumps({"snap_dir": self.snap_dir, "paths": modified_paths[:80]})
-    cmd = (
-        "python3 -c "
-        + json.dumps(_SNAPSHOT_SAVE_SCRIPT)
-        + " "
-        + json.dumps(payload)
-    )
+    script_path = "/tmp/.ple_snap_save.py"
+    payload_path = "/tmp/.ple_snap_save.json"
     try:
+      await session.write_file(script_path, _SNAPSHOT_SAVE_SCRIPT, append=False)
+      await session.write_file(payload_path, payload, append=False)
+      cmd = f"python3 {shlex.quote(script_path)} {shlex.quote(payload_path)}"
       res = await session.exec(cmd, timeout_sec=30)
       if res.get("exit_code") == 0:
         self.best_defect_count = defect_count
@@ -151,13 +151,10 @@ class VerifiedRollbackManager:
         or current_defect_count <= self.best_defect_count
     ):
       return False
-    cmd = (
-        "python3 -c "
-        + json.dumps(_SNAPSHOT_RESTORE_SCRIPT)
-        + " "
-        + json.dumps(self.snap_dir)
-    )
+    script_path = "/tmp/.ple_snap_restore.py"
     try:
+      await session.write_file(script_path, _SNAPSHOT_RESTORE_SCRIPT, append=False)
+      cmd = f"python3 {shlex.quote(script_path)} {shlex.quote(self.snap_dir)}"
       res = await session.exec(cmd, timeout_sec=30)
       if res.get("exit_code") == 0:
         await session.log(

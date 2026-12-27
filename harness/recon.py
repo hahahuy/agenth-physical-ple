@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from typing import Any
 
 BASELINE_SNAPSHOT_PATH = "/tmp/.ple_baseline_snapshot.json"
@@ -189,15 +190,14 @@ async def run_phase0_recon(
     mcp_names: list[str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
   """Executes Phase-0 recon inside the task container and returns (manifest, data)."""
-  cmd = (
-      "python3 -c "
-      + json.dumps(RECON_CONTAINER_SCRIPT)
-      + " "
-      + json.dumps(session.workdir)
-      + " "
-      + json.dumps(BASELINE_SNAPSHOT_PATH)
-  )
+  script_path = "/tmp/.ple_recon.py"
   try:
+    await session.write_file(script_path, RECON_CONTAINER_SCRIPT, append=False)
+    cmd = (
+        f"python3 {shlex.quote(script_path)} "
+        f"{shlex.quote(session.workdir)} "
+        f"{shlex.quote(BASELINE_SNAPSHOT_PATH)}"
+    )
     res = await session.exec(cmd, timeout_sec=60)
     if res.get("exit_code") != 0:
       await session.log(

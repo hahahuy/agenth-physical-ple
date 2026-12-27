@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,7 +29,7 @@ PROBE_CONTAINER_SCRIPT = r"""
 import ast, csv, io, json, os, re, sys, zipfile
 import xml.etree.ElementTree as ET
 
-payload = json.loads(sys.argv[1])
+payload = json.load(open(sys.argv[1], encoding="utf-8")) if os.path.isfile(sys.argv[1]) else json.loads(sys.argv[1])
 workdir = payload.get("workdir", "/app")
 snapshot_path = payload.get("snapshot_path", "/tmp/.ple_baseline_snapshot.json")
 expected_paths = payload.get("expected_paths", [])
@@ -348,13 +349,12 @@ async def run_deterministic_probe(
       "expected_paths": expected_paths,
       "final_message": final_message,
   }
-  cmd = (
-      "python3 -c "
-      + json.dumps(PROBE_CONTAINER_SCRIPT)
-      + " "
-      + json.dumps(json.dumps(payload))
-  )
+  script_path = "/tmp/.ple_probe.py"
+  payload_path = "/tmp/.ple_probe_in.json"
   try:
+    await session.write_file(script_path, PROBE_CONTAINER_SCRIPT, append=False)
+    await session.write_file(payload_path, json.dumps(payload), append=False)
+    cmd = f"python3 {shlex.quote(script_path)} {shlex.quote(payload_path)}"
     res = await session.exec(cmd, timeout_sec=90)
     if res.get("exit_code") != 0:
       await session.log(
