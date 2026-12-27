@@ -31,7 +31,10 @@ class HarnessConfig:
     enable_probe: bool
     enable_rollback: bool
     enable_eor_audit: bool
+    enable_state_compact: bool
     enable_phased_effort: bool
+    max_probe_repairs: int = 3
+    max_audit_repairs: int = 1
 
     @classmethod
     def from_env(cls) -> HarnessConfig:
@@ -47,5 +50,8 @@ class HarnessConfig:
             enable_probe=_env_bool("PLE_ENABLE_PROBE", False),
             enable_rollback=_env_bool("PLE_ENABLE_ROLLBACK", False),
             enable_eor_audit=_env_bool("PLE_ENABLE_EOR_AUDIT", False),
+            enable_state_compact=_env_bool("PLE_ENABLE_STATE_COMPACT", False),
             enable_phased_effort=_env_bool("PLE_ENABLE_PHASED_EFFORT", False),
+            max_probe_repairs=_env_int("PLE_MAX_PROBE_REPAIRS", 3),
+            max_audit_repairs=_env_int("PLE_MAX_AUDIT_REPAIRS", 1),
         )

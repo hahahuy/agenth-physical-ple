@@ -14,13 +14,16 @@ env:
   MAX_OUTPUT_TOKENS: "32000"
   # Sweet-spot compaction band (140k-160k) to prevent >200k Context Rot & 2x surcharge
   COMPACT_AT_TOKENS: "150000"
-  # Staged Architecture A ablation flags (toggleable for Stage 1 controlled ablations)
-  PLE_ENABLE_RECON: "0"
-  PLE_ENABLE_VISION_GUARD: "0"
-  PLE_ENABLE_PROBE: "0"
-  PLE_ENABLE_ROLLBACK: "0"
-  PLE_ENABLE_EOR_AUDIT: "0"
-  PLE_ENABLE_PHASED_EFFORT: "0"
+  # Staged Architecture A ablation flags (all 7 ON for Full Arch A; toggle to "0" for Stage 1 ablations)
+  PLE_ENABLE_RECON: "1"
+  PLE_ENABLE_VISION_GUARD: "1"
+  PLE_ENABLE_PROBE: "1"
+  PLE_ENABLE_ROLLBACK: "1"
+  PLE_ENABLE_EOR_AUDIT: "1"
+  PLE_ENABLE_STATE_COMPACT: "1"
+  PLE_ENABLE_PHASED_EFFORT: "1"
+  PLE_MAX_PROBE_REPAIRS: "3"
+  PLE_MAX_AUDIT_REPAIRS: "1"
   # Thread hygiene inside 2-CPU / 4-GB serve container
   PYTHONDONTWRITEBYTECODE: "1"
   OMP_NUM_THREADS: "1"

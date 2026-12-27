@@ -40,6 +40,21 @@ from typing import Any
 import openai
 import taskbridge
 
+from harness.auditor import run_conditional_eor_audit, should_run_auditor
+from harness.compactor import CreationTimeOffloader, STRUCTURED_SUMMARY_PROMPT
+from harness.config import HarnessConfig
+from harness.effort import PhasedEffortController, downgrade_effort_on_error
+from harness.guards import (
+    ThrashBreaker,
+    VerifiedRollbackManager,
+    check_anti_stub_write,
+)
+from harness.probe import run_deterministic_probe
+from harness.recon import run_phase0_recon
+from harness.vision import ReadDeduplicator, check_binary_read_guard
+
+HARD_STOP_RE = re.compile(r"hard_budget_cap|hard_quota_exhausted|HARD_STOP", re.I)
+
 MODEL = os.environ.get("MODEL_NAME", "")
 # The model's highest reasoning level: max for Claude, GLM, GPT-6 and
 # DeepSeek-V4, high for the others (Gemini refuses max). REASONING_EFFORT
@@ -802,6 +817,7 @@ class Agent:
 
   def __init__(self, session: taskbridge.Session):
     self.session = session
+    self.cfg = HarnessConfig.from_env()
     self.tools = list(TOOLS)
     self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
     self.messages: list[dict[str, Any]] = []
@@ -819,6 +835,16 @@ class Agent:
     # whether calls go to the Responses API rather than Chat Completions
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
+    # Base Architecture A modular components (all flag-gated via HarnessConfig)
+    self.read_dedup = ReadDeduplicator()
+    self.offloader = CreationTimeOffloader()
+    self.thrash_breaker = ThrashBreaker(max_rounds=self.cfg.max_probe_repairs)
+    self.rollback = VerifiedRollbackManager()
+    self.effort_ctrl = PhasedEffortController(
+        self.effort, enabled=self.cfg.enable_phased_effort
+    )
+    self._known_sizes: dict[str, int] = {}
+    self._audit_repairs_used = 0
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -835,6 +861,16 @@ class Agent:
         if left is None
         else min(FINISH_MARGIN_SEC, max(left, 0) / 4)
     )
+    user_prompt = self.session.instruction
+    if self.cfg.enable_recon:
+      mcp_names = sorted({srv.name for srv, _ in self.mcp.values()})
+      manifest, recon_data = await run_phase0_recon(
+          self.session, self.session.instruction, mcp_names=mcp_names
+      )
+      for f_entry in recon_data.get("files") or []:
+        self._known_sizes[f_entry["path"]] = int(f_entry.get("size", 0))
+      if manifest:
+        user_prompt = f"{user_prompt}\n\n{manifest}"
     self.messages = [
         {
             "role": "system",
@@ -844,7 +880,7 @@ class Agent:
                 minutes=int(left / 60) if left else "unlimited",
             ),
         },
-        {"role": "user", "content": self.session.instruction},
+        {"role": "user", "content": user_prompt},
     ]
     # head: the text of an answer cut off at the output limit
     nudges, head = 0, ""
@@ -885,7 +921,80 @@ class Agent:
           })
           continue
         if visible(reply.text) or nudges >= 2:
-          return text or self.session.final_message
+          final_candidate = text or self.session.final_message
+          if self.cfg.enable_probe:
+            report = await run_deterministic_probe(
+                self.session, self.session.instruction, final_candidate
+            )
+            mod_paths = [m["path"] for m in report.modified_files]
+            if self.cfg.enable_rollback:
+              await self.rollback.maybe_save(
+                  self.session,
+                  len(report.blocking_defects),
+                  mod_paths,
+                  final_candidate,
+              )
+            if not report.passed:
+              stop, stop_why = self.thrash_breaker.should_stop(report.signature())
+              left_now = self.session.time_left()
+              has_time = left_now is None or left_now > self.finish_margin + 60
+              if not stop and has_time:
+                self.effort_ctrl.enter_repair_or_audit()
+                self.messages.append({
+                    "role": "user",
+                    "content": report.format_repair_ticket(
+                        self.thrash_breaker.rounds_used,
+                        self.cfg.max_probe_repairs,
+                    ),
+                })
+                nudges, head = 0, ""
+                continue
+              await self.session.log(
+                  f"probe: exiting despite defects ({stop_why or 'low_time'})"
+              )
+              if self.cfg.enable_rollback:
+                restored = await self.rollback.maybe_restore(
+                    self.session, len(report.blocking_defects)
+                )
+                if restored and self.rollback.best_final_message:
+                  return self.rollback.best_final_message
+              return final_candidate
+            # Deterministic probe PASSED -> conditional fresh-context EOR audit
+            if (
+                self.cfg.enable_eor_audit
+                and self._audit_repairs_used < self.cfg.max_audit_repairs
+            ):
+              run_audit, skip_why = should_run_auditor(
+                  self.session.instruction,
+                  probe_passed=True,
+                  modified_count=len(report.modified_files),
+                  time_left_sec=self.session.time_left(),
+              )
+              if run_audit:
+                self.effort_ctrl.enter_repair_or_audit()
+                verdict = await run_conditional_eor_audit(
+                    self,
+                    self.session.instruction,
+                    report.checked_paths,
+                    report.modified_files,
+                    final_candidate,
+                )
+                if not verdict.passed and verdict.defects_text:
+                  self._audit_repairs_used += 1
+                  self.messages.append({
+                      "role": "user",
+                      "content": (
+                          "[Independent EOR Audit Found Blocking Defects]\n"
+                          f"{verdict.defects_text}\n\n"
+                          "Fix these verified defects, re-check deliverables on disk, "
+                          "and reply with your updated summary."
+                      ),
+                  })
+                  nudges, head = 0, ""
+                  continue
+              elif skip_why:
+                await self.session.log(f"auditor: skipped ({skip_why})")
+          return final_candidate
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
             "role": "user",
@@ -896,6 +1005,7 @@ class Agent:
         })
         continue
       nudges, head = 0, ""
+      self.effort_ctrl.record_turn([c["name"] for c in reply.calls.values()])
       for call, args in zip(reply.calls.values(), arguments):
         result = (
             await self.run_tool(call["name"], args)
@@ -1090,6 +1200,17 @@ class Agent:
       except openai.APIStatusError as exc:
         if exc.status_code == 400 and await self.remedy(str(exc)):
           continue
+        if exc.status_code == 429:
+          hdr_stop = (
+              getattr(exc, "response", None) is not None
+              and str(exc.response.headers.get("X-PLE-Hard-Stop", "")).lower()
+              == "true"
+          )
+          if hdr_stop or HARD_STOP_RE.search(str(exc)):
+            await self.session.log(
+                f"model call hit hard quota/spend stop ({str(exc)[:200]}); stopping retries"
+            )
+            raise OutOfTime("hard quota or spend cap reached") from exc
         if not (exc.status_code in (408, 409, 429) or exc.status_code >= 500):
           raise
         failure = exc
@@ -1184,20 +1305,12 @@ class Agent:
     return True
 
   def drop_effort(self, error: str) -> bool:
-    """Stops sending `reasoning_effort` once an endpoint refuses it.
-
-    A model without reasoning, or a server that does not know the parameter,
-    answers `400` naming it (`reasoning.effort` on the Responses API).
-
-    Args:
-      error: Error message string from a 400 `APIStatusError`.
-
-    Returns:
-      `True` if `reasoning_effort` was being sent and is now dropped.
-    """
-    if not self.effort or not re.search(r"reasoning[._]effort", error):
+    """Downgrades or drops `reasoning_effort` when an endpoint refuses it."""
+    changed, new_effort = downgrade_effort_on_error(self.effort, error)
+    if not changed:
       return False
-    self.effort = {}
+    self.effort = new_effort
+    self.effort_ctrl.sync_ceiling(self.effort)
     return True
 
   def shrink_output(self, error: str) -> bool:
@@ -1315,6 +1428,7 @@ class Agent:
       tool_choice: str,
       reserve: float,
       head: str | None = None,
+      is_summary: bool = False,
   ) -> Reply:
     """Streams a single chat completion call up to `reserve` seconds before end.
 
@@ -1342,6 +1456,7 @@ class Agent:
       if self.responses:
         await self.respond(reply, messages, tool_choice)
         return
+      active_effort = self.effort_ctrl.effort_for_next_call(is_summary=is_summary)
       stream = await client.chat.completions.create(
           model=MODEL,
           messages=marked(messages),
@@ -1349,7 +1464,7 @@ class Agent:
           tool_choice=tool_choice,
           stream=True,
           stream_options={"include_usage": True},
-          **self.effort,
+          **active_effort,
           **{self.token_limit: self.max_output},
       )
       async for chunk in stream:
@@ -1576,10 +1691,13 @@ class Agent:
         command, taskbridge.positive_int(timeout_sec, 120, cap)
     )
     note = " (timed out)" if result.get("timed_out") else ""
-    return (
+    out = (
         "exit code"
         f" {result['exit_code']}{note}\n{result['output'] or '(no output)'}"
     )
+    if self.cfg.enable_state_compact:
+      return await self.offloader.maybe_offload(self.session, out)
+    return out
 
   async def read_file(self, path: str) -> str:
     """Reads a UTF-8 text file from `path` in the task container.
@@ -1590,12 +1708,24 @@ class Agent:
     Returns:
       Decoded file contents, or a notice if the file is binary or empty.
     """
-    data = await self.session.read_file(self.path(path))
+    resolved = self.path(path)
+    if self.cfg.enable_vision_guard:
+      guard_msg = check_binary_read_guard(
+          resolved, size_bytes=self._known_sizes.get(resolved)
+      )
+      if guard_msg:
+        return guard_msg
+    data = await self.session.read_file(resolved)
+    self._known_sizes[resolved] = len(data)
     if b"\0" in data[:8192]:
       return (
           f"{path} is a binary file ({len(data)} bytes); inspect it with bash"
           " (python3, unzip -l, ...)"
       )
+    if self.cfg.enable_vision_guard:
+      dedup_msg = self.read_dedup.check_and_record(resolved, data)
+      if dedup_msg:
+        return dedup_msg
     return data.decode("utf-8", "replace") or "(empty file)"
 
   async def write_file(
@@ -1611,9 +1741,21 @@ class Agent:
     Returns:
       Confirmation string with the resulting file size in bytes.
     """
+    resolved = self.path(path)
+    if self.cfg.enable_probe or self.cfg.enable_rollback:
+      guard_msg = check_anti_stub_write(
+          resolved,
+          self._known_sizes.get(resolved),
+          content,
+          append=bool(append),
+      )
+      if guard_msg:
+        return guard_msg
     size = await self.session.write_file(
-        self.path(path), content, append=bool(append)
+        resolved, content, append=bool(append)
     )
+    self._known_sizes[resolved] = size
+    self.read_dedup.invalidate(resolved)
     return f"{path} now holds {size} bytes"
 
   async def edit_file(
@@ -1631,7 +1773,8 @@ class Agent:
       Confirmation string or an error message if `old_text` is missing or
       ambiguous.
     """
-    text = (await self.session.read_file(self.path(path))).decode("utf-8")
+    resolved = self.path(path)
+    text = (await self.session.read_file(resolved)).decode("utf-8")
     count = text.count(old_text) if old_text else 0
     if count == 0:
       return f"error: old_text was not found in {path}"
@@ -1640,10 +1783,10 @@ class Agent:
           f"error: old_text occurs {count} times in {path}; add context to make"
           " it unique, or set replace_all"
       )
-    await self.session.write_file(
-        self.path(path),
-        text.replace(old_text, new_text, -1 if replace_all else 1),
-    )
+    new_body = text.replace(old_text, new_text, -1 if replace_all else 1)
+    size = await self.session.write_file(resolved, new_body)
+    self._known_sizes[resolved] = size
+    self.read_dedup.invalidate(resolved)
     return f"replaced {count if replace_all else 1} occurrence(s) in {path}"
 
   def unread(self) -> list[dict[str, Any]]:
@@ -1682,17 +1825,20 @@ class Agent:
     cuts, size = [], max(
         self.estimate_prompt_tokens(), self.prompt_tokens if force else 0
     )
-    for n, m in results if force else results[:-KEEP_RECENT_RESULTS]:
-      if force and self.context_window and size <= self.compact_at():
-        break
-      if len(m["content"]) > 600 and id(m) not in unread:
-        size -= (len(m["content"]) - 400) // 4
-        m["content"] = (
-            m["content"][:400]
-            + "\n[... removed to save context; run the tool again if needed"
-            " ...]"
-        )
-        cuts.append(n)
+    # Append-Only Prefix Invariant (Stage 3 M3): skip destructive in-place
+    # pruning on routine compactions so KV-cache reuse stays at 94-97%.
+    if force or not self.cfg.enable_state_compact:
+      for n, m in results if force else results[:-KEEP_RECENT_RESULTS]:
+        if force and self.context_window and size <= self.compact_at():
+          break
+        if len(m["content"]) > 600 and id(m) not in unread:
+          size -= (len(m["content"]) - 400) // 4
+          m["content"] = (
+              m["content"][:400]
+              + "\n[... removed to save context; run the tool again if needed"
+              " ...]"
+          )
+          cuts.append(n)
     if cuts:
       await self.session.log(f"context: cut {len(cuts)} old tool results")
       self.prompt_tokens = self.estimate_prompt_tokens()
@@ -1709,11 +1855,17 @@ class Agent:
       cut -= 1
     if cut < 10:  # too few turns to be worth a notes call
       return bool(cuts)
+    summary_prompt = (
+        STRUCTURED_SUMMARY_PROMPT
+        if self.cfg.enable_state_compact
+        else SUMMARY_PROMPT
+    )
     try:
       notes = await self.stream(
-          self.messages[:cut] + [{"role": "user", "content": SUMMARY_PROMPT}],
+          self.messages[:cut] + [{"role": "user", "content": summary_prompt}],
           "none",
           self.finish_margin,
+          is_summary=True,
       )
     except (openai.APIError, StreamCut, asyncio.TimeoutError) as exc:
       await self.session.log(
@@ -1747,6 +1899,7 @@ class Agent:
         + self.messages[cut:]
     )
     await self.session.log(f"context: replaced {cut - 2} messages with notes")
+    self.read_dedup.reset()
     self.prompt_tokens = self.estimate_prompt_tokens()
     return True
 
