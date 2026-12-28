@@ -229,9 +229,14 @@ class TestStage2M2ProbeGuardsAuditor(unittest.TestCase):
         self.assertIn("thrash_breaker", why)
 
     def test_auditor_gating_and_verdict_parsing(self) -> None:
-        ok, why = should_run_auditor("Write /app/hello.txt", True, 1, 3600)
+        ok, why = should_run_auditor("Write /app/hello.txt", True, 1, 3600, max_modified_bytes=12, corpus_file_count=1)
         self.assertFalse(ok)
         self.assertEqual(why, "trivial_instruction")
+
+        # Short launcher prompt pointing to in-container task.md with multi-file corpus MUST run auditor!
+        self.assertTrue(
+            should_run_auditor("Read /app/files/task.md", True, 1, 1200, max_modified_bytes=2000, corpus_file_count=12)[0]
+        )
 
         long_instr = "A" * 300
         self.assertTrue(should_run_auditor(long_instr, True, 2, 1200)[0])

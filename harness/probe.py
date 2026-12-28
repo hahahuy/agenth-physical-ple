@@ -122,6 +122,22 @@ def check_xlsx_bytes(label: str, raw: bytes):
                 )
             if missing_xlfn:
                 warnings.append(f"XLSX_MODERN_FUNC: {label} has {missing_xlfn} modern formula(s) possibly missing _xlfn. prefix")
+            # Generic sparse compliance/constraint register guard (prevents 4-row forfeit on multi-doc corpora)
+            if re.search(r"register|compliance|constraint", label, re.I) and len(baseline) >= 15:
+                max_rows = 0
+                for sname in sheets:
+                    try:
+                        root = ET.fromstring(zf.read(sname))
+                        r_count = sum(1 for el in root.iter() if el.tag.rsplit("}", 1)[-1] == "row")
+                        if r_count > max_rows:
+                            max_rows = r_count
+                    except Exception:
+                        pass
+                if max_rows < 12:
+                    blocking.append(
+                        f"REGISTER_SPARSE_COVERAGE: {label} has only {max_rows} row(s) across a {len(baseline)}-file corpus — "
+                        "audit ALL project documents/addenda and populate every governing constraint & clause before finishing"
+                    )
     except zipfile.BadZipFile:
         blocking.append(f"XLSX_CORRUPT: {label} is not a valid XLSX/ZIP archive")
 
@@ -172,6 +188,18 @@ def check_ifc_bytes(label: str, raw: bytes, disk_path: str | None = None):
             model = ifcopenshell.open(disk_path)
             if len(model.by_type("IfcProject")) == 0:
                 blocking.append(f"IFC_OPEN_EMPTY: {label} parsed with 0 IfcProject entities")
+            else:
+                try:
+                    import ifcopenshell.validate as ifc_val
+                    logger = ifc_val.json_logger()
+                    ifc_val.validate(model, logger, express_rules=True)
+                    if getattr(logger, "statements", None):
+                        blocking.append(
+                            f"IFC_SCHEMA_INVALID: {label} has {len(logger.statements)} IFC4 express/schema error(s): "
+                            f"{str(logger.statements[0])[:180]}"
+                        )
+                except Exception:
+                    pass
         except ImportError:
             pass
         except Exception as exc:

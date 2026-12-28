@@ -49,14 +49,22 @@ def should_run_auditor(
     modified_count: int,
     time_left_sec: float | None,
     min_time_sec: float = 300.0,
+    max_modified_bytes: int = 0,
+    corpus_file_count: int = 0,
 ) -> tuple[bool, str]:
   """Decides whether to spend tokens on a conditional cold-read EOR audit."""
   if not probe_passed:
     return False, "probe_failed"
-  if len((instruction or "").strip()) < 250:
-    return False, "trivial_instruction"
   if modified_count == 0:
     return False, "no_modified_deliverables"
+  # Skip only truly trivial smoke/MCP checks (short prompt + tiny output + tiny workspace)
+  is_nontrivial = (
+      len((instruction or "").strip()) >= 250
+      or max_modified_bytes >= 500
+      or corpus_file_count >= 4
+  )
+  if not is_nontrivial:
+    return False, "trivial_instruction"
   if time_left_sec is not None and time_left_sec < min_time_sec:
     return False, f"low_time ({int(time_left_sec)}s < {int(min_time_sec)}s)"
   return True, ""

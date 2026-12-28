@@ -964,11 +964,17 @@ class Agent:
                 self.cfg.enable_eor_audit
                 and self._audit_repairs_used < self.cfg.max_audit_repairs
             ):
+              max_mod_bytes = max(
+                  (int(m.get("size", 0)) for m in report.modified_files),
+                  default=0,
+              )
               run_audit, skip_why = should_run_auditor(
                   self.session.instruction,
                   probe_passed=True,
                   modified_count=len(report.modified_files),
                   time_left_sec=self.session.time_left(),
+                  max_modified_bytes=max_mod_bytes,
+                  corpus_file_count=len(self._known_sizes),
               )
               if run_audit:
                 self.effort_ctrl.enter_repair_or_audit()

@@ -170,6 +170,17 @@ def format_manifest(
         + ", ".join(f["path"] for f in superseded[:8])
     )
 
+  # Highlight any workspace-provided validators, schemas, templates, or brief docs
+  helpers = [
+      f["path"] for f in files
+      if re.search(r"(task|brief|schema|template|validat|check|verify|rubric|spec)", f["path"], re.I)
+  ]
+  if helpers:
+    lines.append(
+        "- Key briefs / schemas / templates / local checkers (read & run these early!): "
+        + ", ".join(helpers[:15])
+    )
+
   lines.append(
       "- **Obligations Ledger Rule:** As you inspect project files/MCP apps, maintain a single persistent "
       "`/tmp/obligations_ledger.md` listing EVERY governing requirement, code clause, table/figure requirement, "
