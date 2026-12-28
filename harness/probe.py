@@ -1,39 +1,58 @@
-"""Stage 2 (M2): Zero-token deterministic hard-gate deliverable probe (`G = 1` guard).
+"""Stage 2 (M2 + M1.5 + M2.5): Zero-token deterministic hard-gate deliverable probe (`G = 1` guard).
 
 Executes a single pure-stdlib Python probe inside the task container right when
 the agent attempts to finish (0 LLM tokens when all gates pass!). Checks:
 - Deliverable presence, size (`0 < size < 95 MiB`), and non-placeholder freshness
   against `/tmp/.ple_baseline_snapshot.json`.
-- ZIP archive integrity & recursive member checks (`.py`, `.json`, `.csv`, `.xlsx`).
+- M1.5 Unread high-authority governing docs (`AHJ_LETTER`, `ADDENDUM`, `RFI`, `FIELD_DIR`)
+  and dynamic compliance-register coverage against `/tmp/.ple_corpus_docs.json`.
+- ZIP archive integrity & recursive member checks (`.py`, `.json`, `.csv`, `.xlsx`, `.md`, `.docx`).
 - Python AST syntax check (`ast.parse`) & banned internal temp imports.
 - Excel `.xlsx` XML audit: error tokens (`#REF!`, `#DIV/0!`, etc.), uncached
-  formulas (`<f>` without `<v>`), and modern functions missing `_xlfn.` prefix.
-- IFC4 (`ISO-10303-21` + `IFCPROJECT` + optional `ifcopenshell`) & DXF (`$INSUNITS`
-  + optional `ezdxf`).
-- JSON/CSV syntax & `NaN`/`Infinity` checks + unresolved `TODO`/`TBD` placeholders.
+  formulas (`<f>` without `<v>`), modern functions missing `_xlfn.` prefix.
+- JSON syntax, `NaN`/`Infinity`, AND generic graph referential integrity
+  (every edge endpoint in `edges` must exist in `nodes`).
+- IFC4 (`ISO-10303-21` + `IFCPROJECT` + `ifcopenshell.validate(..., express_rules=True)`)
+  & DXF (`$INSUNITS` + `ezdxf.audit()`).
+- Deliverable depth guard on specification/memo/report files (blocks thin/stubbed specs).
+- M2.5 Executable self-verifier gate: runs `/tmp/ple_verify_all.py` deterministically
+  if present, and prompts once on technical CAD/BIM/code deliverables lacking on-disk
+  hard-gate self-verification.
 """
 
 from __future__ import annotations
 
 import json
-import re
 import shlex
 from dataclasses import dataclass, field
 from typing import Any
 
-from harness.recon import BASELINE_SNAPSHOT_PATH, extract_deliverable_hints
+from harness.recon import (
+    BASELINE_SNAPSHOT_PATH,
+    CORPUS_DOCS_PATH,
+    CORPUS_INDEX_PATH,
+    extract_deliverable_hints,
+)
 
 MAX_DELIVERABLE_BYTES = 95 * 1024 * 1024
+SELF_VERIFIER_PATH = "/tmp/ple_verify_all.py"
 
 PROBE_CONTAINER_SCRIPT = r"""
-import ast, csv, io, json, os, re, sys, zipfile
+import ast, csv, io, json, os, re, subprocess, sys, zipfile
 import xml.etree.ElementTree as ET
 
 payload = json.load(open(sys.argv[1], encoding="utf-8")) if os.path.isfile(sys.argv[1]) else json.loads(sys.argv[1])
 workdir = payload.get("workdir", "/app")
 snapshot_path = payload.get("snapshot_path", "/tmp/.ple_baseline_snapshot.json")
+corpus_docs_path = payload.get("corpus_docs_path", "/tmp/.ple_corpus_docs.json")
+corpus_index_path = payload.get("corpus_index_path", "/tmp/.ple_corpus_index.md")
+self_verifier_path = payload.get("self_verifier_path", "/tmp/ple_verify_all.py")
 expected_paths = payload.get("expected_paths", [])
 final_message = payload.get("final_message", "")
+accessed_paths = set(payload.get("accessed_paths") or [])
+accessed_basenames = {os.path.basename(p).lower() for p in accessed_paths if p}
+accessed_bash_blob = (payload.get("accessed_bash_blob") or "").lower()
+repair_round = int(payload.get("repair_round", 0))
 
 baseline = {}
 if os.path.isfile(snapshot_path):
@@ -41,6 +60,16 @@ if os.path.isfile(snapshot_path):
         baseline = json.load(open(snapshot_path, encoding="utf-8")).get("files", {})
     except Exception:
         baseline = {}
+
+corpus_meta = {}
+if os.path.isfile(corpus_docs_path):
+    try:
+        corpus_meta = json.load(open(corpus_docs_path, encoding="utf-8"))
+    except Exception:
+        corpus_meta = {}
+
+corpus_doc_count = len(corpus_meta.get("project_docs") or []) or len(baseline)
+high_auth_docs = list(corpus_meta.get("high_auth_docs") or [])
 
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", ".pytest_cache"}
 roots = []
@@ -72,9 +101,97 @@ EXCEL_ERRORS = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL
 MODERN_XL_FUNCS = re.compile(r"\b(XLOOKUP|XMATCH|FILTER|UNIQUE|SORTBY|LET|LAMBDA|TEXTSPLIT|VSTACK|HSTACK)\s*\(", re.I)
 PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|INSERT_HERE|PLACEHOLDER)\b|\[INSERT[^\]]*\]", re.I)
 NAN_TOKEN_RE = re.compile(r"(?:^|[,\s:\[])(?:NaN|Infinity|-Infinity)(?:$|[,\s\]}])")
+REGISTER_NAME_RE = re.compile(r"register|compliance|constraint|requirement.?matrix", re.I)
+SPEC_DEPTH_RE = re.compile(r"(?:spec(?:ification)?s?|division[-_\s]?\d+|section[-_\s]?\d{2})", re.I)
+MEMO_DEPTH_RE = re.compile(r"(?:memo|report|study|validation|review|basis|disposition|response)", re.I)
+CSI_CODE_RE = re.compile(r"\b(\d{2})[\s_-](\d{2})[\s_-](\d{2})\b")
+
+def _docx_word_count(raw: bytes) -> int:
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            if "word/document.xml" not in zf.namelist():
+                return 0
+            root = ET.fromstring(zf.read("word/document.xml"))
+            text = " ".join((t.text or "") for t in root.iter() if t.tag.rsplit("}", 1)[-1] == "t")
+            return len(re.findall(r"[A-Za-z0-9_]+", text))
+    except Exception:
+        return 0
+
+def _build_template_word_index():
+    # Indexes starter guide/template text & docx files by CSI code and normalized stem.
+    idx_csi = {}
+    idx_stem = {}
+    for path, meta in baseline.items():
+        if re.search(r"(?:^|/)(?:output|submission|artifacts)/", path, re.I):
+            continue
+        ext = (meta.get("ext") or os.path.splitext(path)[1]).lower()
+        sz = int(meta.get("size") or 0)
+        if ext not in {".docx", ".md", ".txt"} or sz < 4000 or sz > 12 * 1024 * 1024:
+            continue
+        if not os.path.isfile(path):
+            continue
+        try:
+            raw = open(path, "rb").read()
+            wc = _docx_word_count(raw) if ext == ".docx" else len(re.findall(r"[A-Za-z0-9_]+", raw.decode("utf-8", "replace")))
+        except Exception:
+            continue
+        if wc < 400:
+            continue
+        bn = os.path.basename(path)
+        m = CSI_CODE_RE.search(bn)
+        if m:
+            code = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+            if wc > idx_csi.get(code, (0, ""))[0]:
+                idx_csi[code] = (wc, path)
+        stem = re.sub(r"[^a-z0-9]+", "", os.path.splitext(bn)[0].lower())
+        if len(stem) >= 6 and wc > idx_stem.get(stem, (0, ""))[0]:
+            idx_stem[stem] = (wc, path)
+    return idx_csi, idx_stem
+
+TEMPLATE_CSI_WC, TEMPLATE_STEM_WC = _build_template_word_index()
+
+def check_template_fidelity(label: str, word_count: int):
+    bn = os.path.basename(label.split(":")[-1])
+    matched = None
+    m = CSI_CODE_RE.search(bn)
+    if m:
+        code = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        if code in TEMPLATE_CSI_WC:
+            matched = TEMPLATE_CSI_WC[code]
+    if matched is None:
+        stem = re.sub(r"[^a-z0-9]+", "", os.path.splitext(bn)[0].lower())
+        if stem in TEMPLATE_STEM_WC:
+            matched = TEMPLATE_STEM_WC[stem]
+    if matched is not None:
+        src_wc, src_path = matched
+        if src_wc >= 500 and word_count < int(src_wc * 0.35):
+            ratio = word_count / max(src_wc, 1)
+            blocking.append(
+                f"TEMPLATE_FIDELITY_STUB: {label} has only {word_count} words vs starter guide/template "
+                f"`{src_path}` ({src_wc} words, ratio={ratio:.2f} < 0.35). Copy the starter guide template "
+                "and edit it IN PLACE preserving full boilerplate/sections — NEVER rewrite a short summary from scratch!"
+            )
 
 def resolve_expected(p: str) -> str:
     return p if p.startswith("/") else os.path.join(workdir, p)
+
+def min_register_rows() -> int:
+    if corpus_doc_count >= 12:
+        return min(28, max(15, int(corpus_doc_count * 0.6)))
+    return 12
+
+def check_register_count(label: str, row_count: int):
+    if not REGISTER_NAME_RE.search(label):
+        return
+    if len(baseline) < 15 and corpus_doc_count < 12:
+        return
+    req_min = min_register_rows()
+    if row_count < req_min:
+        blocking.append(
+            f"REGISTER_LOW_COVERAGE: {label} has only {row_count} row(s) across a {corpus_doc_count}-doc corpus "
+            f"(expected >= {req_min}). Sweep {corpus_index_path} and ALL project docs/addenda/RFIs to capture "
+            "every governing hard requirement & code clause before finishing."
+        )
 
 def check_xlsx_bytes(label: str, raw: bytes):
     try:
@@ -87,15 +204,19 @@ def check_xlsx_bytes(label: str, raw: bytes):
             err_cells = 0
             uncached_formulas = 0
             missing_xlfn = 0
+            max_rows = 0
             for sname in sheets:
                 try:
                     root = ET.fromstring(zf.read(sname))
                 except ET.ParseError as exc:
                     blocking.append(f"XLSX_XML_CORRUPT: {label}:{sname} ({exc})")
                     continue
+                r_count = 0
                 for elem in root.iter():
                     tag = elem.tag.rsplit("}", 1)[-1]
-                    if tag == "c":
+                    if tag == "row":
+                        r_count += 1
+                    elif tag == "c":
                         f_el = None
                         v_el = None
                         c_type = elem.attrib.get("t", "")
@@ -113,6 +234,8 @@ def check_xlsx_bytes(label: str, raw: bytes):
                                 uncached_formulas += 1
                             if ftxt and MODERN_XL_FUNCS.search(ftxt) and "_xlfn." not in ftxt:
                                 missing_xlfn += 1
+                if r_count > max_rows:
+                    max_rows = r_count
             if err_cells:
                 blocking.append(f"XLSX_FORMULA_ERROR: {label} has {err_cells} error cell(s) (#REF!/#DIV/0!/etc.)")
             if uncached_formulas:
@@ -122,22 +245,7 @@ def check_xlsx_bytes(label: str, raw: bytes):
                 )
             if missing_xlfn:
                 warnings.append(f"XLSX_MODERN_FUNC: {label} has {missing_xlfn} modern formula(s) possibly missing _xlfn. prefix")
-            # Generic sparse compliance/constraint register guard (prevents 4-row forfeit on multi-doc corpora)
-            if re.search(r"register|compliance|constraint", label, re.I) and len(baseline) >= 15:
-                max_rows = 0
-                for sname in sheets:
-                    try:
-                        root = ET.fromstring(zf.read(sname))
-                        r_count = sum(1 for el in root.iter() if el.tag.rsplit("}", 1)[-1] == "row")
-                        if r_count > max_rows:
-                            max_rows = r_count
-                    except Exception:
-                        pass
-                if max_rows < 12:
-                    blocking.append(
-                        f"REGISTER_SPARSE_COVERAGE: {label} has only {max_rows} row(s) across a {len(baseline)}-file corpus — "
-                        "audit ALL project documents/addenda and populate every governing constraint & clause before finishing"
-                    )
+            check_register_count(label, max(0, max_rows - 1))
     except zipfile.BadZipFile:
         blocking.append(f"XLSX_CORRUPT: {label} is not a valid XLSX/ZIP archive")
 
@@ -150,26 +258,82 @@ def check_py_bytes(label: str, raw: bytes):
     except (UnicodeDecodeError, SyntaxError) as exc:
         blocking.append(f"PY_SYNTAX_ERROR: {label}: {exc}")
 
+def _check_graph_refs(label: str, obj, depth: int = 0):
+    if depth > 4:
+        return
+    if isinstance(obj, dict):
+        if "nodes" in obj and "edges" in obj and isinstance(obj["edges"], list):
+            nodes_raw = obj["nodes"]
+            node_ids = set()
+            if isinstance(nodes_raw, dict):
+                node_ids = {str(k) for k in nodes_raw.keys()}
+            elif isinstance(nodes_raw, list):
+                for item in nodes_raw:
+                    if isinstance(item, str):
+                        node_ids.add(item)
+                    elif isinstance(item, dict):
+                        for k in ("id", "name", "node_id", "key", "code"):
+                            if k in item and item[k] is not None:
+                                node_ids.add(str(item[k]))
+                                break
+            if node_ids:
+                missing_eps = []
+                for edge in obj["edges"][:500]:
+                    eps = []
+                    if isinstance(edge, dict):
+                        for pair in (("from", "to"), ("source", "target"), ("src", "dst"), ("u", "v"), ("start", "end"), ("a", "b")):
+                            if pair[0] in edge and pair[1] in edge:
+                                eps.extend([edge[pair[0]], edge[pair[1]]])
+                        for lk in ("endpoints", "nodes"):
+                            if isinstance(edge.get(lk), list):
+                                eps.extend(edge[lk])
+                    elif isinstance(edge, (list, tuple)) and len(edge) >= 2:
+                        eps.extend([edge[0], edge[1]])
+                    for ep in eps:
+                        if isinstance(ep, str) and ep and ep not in node_ids:
+                            missing_eps.append(ep)
+                if missing_eps:
+                    uniq = sorted(set(missing_eps))[:8]
+                    blocking.append(
+                        f"JSON_GRAPH_DANGLING_EDGE: {label} references edge endpoint(s) {uniq} not present in `nodes`"
+                    )
+        for v in obj.values():
+            if isinstance(v, (dict, list)):
+                _check_graph_refs(label, v, depth + 1)
+    elif isinstance(obj, list):
+        for v in obj[:50]:
+            if isinstance(v, dict):
+                _check_graph_refs(label, v, depth + 1)
+
 def check_json_bytes(label: str, raw: bytes):
     try:
         text = raw.decode("utf-8")
-        json.loads(text)
+        parsed = json.loads(text)
         if NAN_TOKEN_RE.search(text):
             blocking.append(f"JSON_NAN_INF: {label} contains NaN/Infinity")
+        _check_graph_refs(label, parsed)
+        if REGISTER_NAME_RE.search(label):
+            if isinstance(parsed, list):
+                check_register_count(label, len(parsed))
+            elif isinstance(parsed, dict):
+                best = max((len(v) for v in parsed.values() if isinstance(v, list)), default=len(parsed))
+                check_register_count(label, best)
     except Exception as exc:
         blocking.append(f"JSON_INVALID: {label}: {exc}")
 
 def check_csv_bytes(label: str, raw: bytes):
     try:
         text = raw.decode("utf-8", "replace")
-        rows = list(csv.reader(io.StringIO(text)))
+        rows = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
         if not rows:
             blocking.append(f"CSV_EMPTY: {label} has 0 rows")
+            return
         for idx, row in enumerate(rows[:500], 1):
             for cell in row:
                 if cell.strip() in {"NaN", "nan", "Infinity", "-Infinity", "inf", "-inf"}:
                     blocking.append(f"CSV_NAN_INF: {label} row {idx} contains {cell.strip()!r}")
                     return
+        check_register_count(label, max(0, len(rows) - 1))
     except Exception as exc:
         blocking.append(f"CSV_INVALID: {label}: {exc}")
 
@@ -223,11 +387,43 @@ def check_dxf_bytes(label: str, raw: bytes, disk_path: str | None = None):
         except Exception as exc:
             blocking.append(f"DXF_PARSE_ERROR: {label}: {exc}")
 
-def check_text_placeholders(label: str, raw: bytes):
-    text = raw[:200_000].decode("utf-8", "replace")
-    m = PLACEHOLDER_RE.search(text)
+def check_text_depth_and_placeholders(label: str, text: str):
+    m = PLACEHOLDER_RE.search(text[:200_000])
     if m:
         warnings.append(f"PLACEHOLDER_TEXT: {label} contains {m.group(0)!r}")
+    if REGISTER_NAME_RE.search(label):
+        # Count markdown table data rows (lines starting with | excluding separator)
+        trows = [l for l in text.splitlines() if l.strip().startswith("|") and not re.match(r"^\|\s*[-:|\s]+\|$", l.strip())]
+        if len(trows) >= 2:
+            check_register_count(label, len(trows) - 1)
+    if len(baseline) >= 4:
+        words = len(re.findall(r"[A-Za-z0-9_]+", text))
+        check_template_fidelity(label, words)
+        base = os.path.basename(label.split(":")[-1])
+        if SPEC_DEPTH_RE.search(base) and words < 180:
+            blocking.append(
+                f"DELIVERABLE_THIN_SPEC: {label} has only {words} words (<180). "
+                "Expand into a complete engineering specification covering all required parts, standards, submittals, and execution clauses."
+            )
+        elif MEMO_DEPTH_RE.search(base) and words < 100:
+            blocking.append(
+                f"DELIVERABLE_THIN_MEMO: {label} has only {words} words (<100). "
+                "Provide complete engineering rationale, governing references, and quantitative findings."
+            )
+
+def check_docx_bytes(label: str, raw: bytes):
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            if "word/document.xml" not in zf.namelist():
+                blocking.append(f"DOCX_INVALID: {label} missing word/document.xml")
+                return
+            root = ET.fromstring(zf.read("word/document.xml"))
+            text = " ".join((t.text or "") for t in root.iter() if t.tag.rsplit("}", 1)[-1] == "t")
+            check_text_depth_and_placeholders(label, text)
+    except zipfile.BadZipFile:
+        blocking.append(f"DOCX_CORRUPT: {label} is not a valid DOCX/ZIP archive")
+    except ET.ParseError as exc:
+        blocking.append(f"DOCX_XML_CORRUPT: {label}: {exc}")
 
 def inspect_blob(label: str, raw: bytes, ext: str, disk_path: str | None = None, depth: int = 0):
     if len(raw) == 0:
@@ -249,17 +445,12 @@ def inspect_blob(label: str, raw: bytes, ext: str, disk_path: str | None = None,
     elif ext == ".dxf":
         check_dxf_bytes(label, raw, disk_path=disk_path)
     elif ext in {".md", ".txt", ".yaml", ".yml"}:
-        check_text_placeholders(label, raw)
+        check_text_depth_and_placeholders(label, raw[:250_000].decode("utf-8", "replace"))
     elif ext == ".pdf":
         if not raw.startswith(b"%PDF-"):
             blocking.append(f"PDF_INVALID_HEADER: {label} does not start with %PDF-")
     elif ext == ".docx":
-        try:
-            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                if "word/document.xml" not in zf.namelist():
-                    blocking.append(f"DOCX_INVALID: {label} missing word/document.xml")
-        except zipfile.BadZipFile:
-            blocking.append(f"DOCX_CORRUPT: {label} is not a valid DOCX/ZIP archive")
+        check_docx_bytes(label, raw)
     elif ext == ".zip" and depth == 0:
         try:
             with zipfile.ZipFile(io.BytesIO(raw)) as zf:
@@ -309,7 +500,7 @@ for m in modified_files[:80]:
     if full in checked_set:
         continue
     ext = os.path.splitext(full)[1].lower()
-    if ext in {".zip", ".xlsx", ".docx", ".pdf", ".ifc", ".dxf", ".py", ".json", ".csv"}:
+    if ext in {".zip", ".xlsx", ".docx", ".pdf", ".ifc", ".dxf", ".py", ".json", ".csv", ".md", ".txt"}:
         if m["size"] <= 25 * 1024 * 1024:
             checked.append(full)
             try:
@@ -318,7 +509,60 @@ for m in modified_files[:80]:
             except OSError:
                 pass
 
-# 3. Check final_message quality (critical for 14/29 rubric tasks)
+# 3. M1.5 Unread high-authority governing docs check (single-shot on repair_round == 0)
+index_was_consulted = (
+    corpus_index_path in accessed_paths
+    or os.path.basename(corpus_index_path).lower() in accessed_bash_blob
+    or "ple_corpus_index" in accessed_bash_blob
+)
+if repair_round == 0 and high_auth_docs and not index_was_consulted and len(modified_files) > 0:
+    unread_high = []
+    for hp in high_auth_docs:
+        bn = os.path.basename(hp).lower()
+        if hp not in accessed_paths and bn not in accessed_basenames and bn not in accessed_bash_blob:
+            unread_high.append(hp)
+    if unread_high:
+        blocking.append(
+            f"UNREAD_GOVERNING_DOCS: {len(unread_high)} high-authority governing file(s) (AHJ/Addendum/RFI) were "
+            f"never inspected and {corpus_index_path} was not consulted: {', '.join(unread_high[:8])}. "
+            f"Inspect {corpus_index_path} or these governing files and verify every clause is reflected in your deliverables."
+        )
+
+# 4. M2.5 Executable self-verifier gate (ONLY on actual CAD/BIM deliverables or explicitly expected .py deliverables)
+expected_resolved = {resolve_expected(p) for p in expected_paths}
+has_tech_deliverable = any(
+    ((os.path.splitext(m["path"])[1].lower() in {".ifc", ".dxf"} and m["size"] >= 400)
+     or (os.path.splitext(m["path"])[1].lower() == ".py"
+         and m["size"] >= 400
+         and (m["path"] in expected_resolved or os.path.basename(m["path"]).lower() == "solution.py")))
+    for m in modified_files
+)
+if os.path.isfile(self_verifier_path):
+    try:
+        proc = subprocess.run(
+            ["python3", self_verifier_path],
+            cwd=workdir if os.path.isdir(workdir) else None,
+            capture_output=True, text=True, timeout=30
+        )
+        if proc.returncode != 0:
+            err_tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-500:]
+            blocking.append(
+                f"SELF_VERIFIER_FAILED: `{self_verifier_path}` exited with code {proc.returncode}:\n{err_tail}"
+            )
+    except subprocess.TimeoutExpired:
+        warnings.append(f"SELF_VERIFIER_TIMEOUT: `{self_verifier_path}` exceeded 30s timeout")
+    except Exception as exc:
+        warnings.append(f"SELF_VERIFIER_ERR: {exc}")
+elif repair_round == 0 and has_tech_deliverable:
+    blocking.append(
+        f"MISSING_SELF_VERIFICATION: technical CAD/BIM/routing/code deliverable detected without `{self_verifier_path}`. "
+        f"Write and run `{self_verifier_path}` loading your ACTUAL saved deliverable from disk and asserting EVERY geometric & topological hard gate: "
+        "(a) 0 pairwise building/equipment/obstacle/road overlaps & clearances, (b) valid bounding-box aspect ratios & exact units, "
+        "(c) 100% network/service connectivity from source/service entry to every served consumer/row, and "
+        "(d) schema graph referential integrity (every edge endpoint exists in `nodes`) — exit 0 only when ALL checks pass."
+    )
+
+# 5. Check final_message quality (critical for 14/29 rubric tasks)
 if not (final_message or "").strip():
     blocking.append("EMPTY_FINAL_MESSAGE: closing summary is empty")
 elif PLACEHOLDER_RE.search(final_message):
@@ -368,14 +612,23 @@ async def run_deterministic_probe(
     session: Any,
     instruction: str,
     final_message: str,
+    accessed_paths: list[str] | None = None,
+    accessed_bash_blob: str = "",
+    repair_round: int = 0,
 ) -> ProbeReport:
   """Executes the zero-token deterministic deliverable probe inside the task container."""
   expected_paths = extract_deliverable_hints(instruction)
   payload = {
       "workdir": session.workdir,
       "snapshot_path": BASELINE_SNAPSHOT_PATH,
+      "corpus_docs_path": CORPUS_DOCS_PATH,
+      "corpus_index_path": CORPUS_INDEX_PATH,
+      "self_verifier_path": SELF_VERIFIER_PATH,
       "expected_paths": expected_paths,
       "final_message": final_message,
+      "accessed_paths": list(accessed_paths or [])[:300],
+      "accessed_bash_blob": accessed_bash_blob[-40_000:],
+      "repair_round": repair_round,
   }
   script_path = "/tmp/.ple_probe.py"
   payload_path = "/tmp/.ple_probe_in.json"

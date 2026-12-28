@@ -33,6 +33,8 @@ class HarnessConfig:
     enable_eor_audit: bool
     enable_state_compact: bool
     enable_phased_effort: bool
+    enable_corpus_harvest: bool = False
+    enable_opt_polish: bool = False
     max_probe_repairs: int = 3
     max_audit_repairs: int = 1
 
@@ -52,6 +54,8 @@ class HarnessConfig:
             enable_eor_audit=_env_bool("PLE_ENABLE_EOR_AUDIT", False),
             enable_state_compact=_env_bool("PLE_ENABLE_STATE_COMPACT", False),
             enable_phased_effort=_env_bool("PLE_ENABLE_PHASED_EFFORT", False),
+            enable_corpus_harvest=_env_bool("PLE_ENABLE_CORPUS_HARVEST", False),
+            enable_opt_polish=_env_bool("PLE_ENABLE_OPT_POLISH", False),
             max_probe_repairs=_env_int("PLE_MAX_PROBE_REPAIRS", 3),
             max_audit_repairs=_env_int("PLE_MAX_AUDIT_REPAIRS", 1),
         )

@@ -4,11 +4,12 @@ Fires ONLY when:
 1. `PLE_ENABLE_EOR_AUDIT=1`
 2. Zero-token deterministic `probe.py` has already PASSED (`0` blocking defects)
 3. Sufficient time remains (`>= 300s`)
-4. Task is non-trivial (instruction length >= 250 chars and modified deliverables exist)
+4. Task is non-trivial (instruction >= 250 chars, modified deliverable >= 500B,
+   or corpus has >= 4 files)
 
-Runs a strictly read-only, bounded fresh-context pass (max 6 turns, read-only
+Runs a strictly read-only, tight fresh-context pass (max 4 turns, read-only
 `bash` + `read_file`) to catch hard engineering/code constraint violations (`G = 0`),
-superseded addendum conflicts, and arithmetic/unit errors before sign-off.
+missed governing addenda/register rows, incomplete connectivity/depth, and unit errors.
 """
 
 from __future__ import annotations
@@ -22,13 +23,13 @@ AUDITOR_SYSTEM = """You are an independent, read-only Principal Engineer-of-Reco
 Do NOT modify or create any files. Use only read-only checks (`read_file` or read-only `bash` inspection scripts).
 
 Audit strictly for HARD-GATE failures (G = 0) that would cap or zero the score:
-1. Governing revision/addendum/AHJ requirements missed or contradicted, and completeness of any compliance/constraint register against ALL project documents (check `/tmp/obligations_ledger.md` if present).
-2. Hard safety, capacity, clearance, drift/deflection, 3D clash, or code limits violated — ALWAYS recompute at least one governing quantitative check independently from the actual saved deliverable values (never trust the worker's summary numbers without checking the files!).
-3. Unit conversion errors (SI vs US Customary/Imperial, 1000x mm/m, kW/kVA) or cross-file numerical disagreements (e.g., schedule vs drawing vs memo vs PDF).
-4. Missing required sections, tables, layers, sheets, or deliverable paths asked by the prompt.
+1. Governing revision/addendum/AHJ/RFI requirements missed or contradicted, and completeness of any compliance/constraint register against `/tmp/.ple_corpus_index.md` and `/tmp/obligations_ledger.md` (if present).
+2. Hard safety, capacity, clearance, drift/deflection, 3D clash (=0), 100% endpoint/row connectivity, graph schema integrity (all edge endpoints exist in nodes), or code limits — ALWAYS recompute at least one governing quantitative check independently from the actual saved deliverable files (never trust the worker's summary!).
+3. Unit conversion errors (SI vs US Customary/Imperial, 1000x mm/m, kW/kVA) or cross-file numerical disagreements (schedule vs drawing vs memo vs PDF).
+4. Missing required sections, tables, layers, sheets, thin/abbreviated specification sections, or wrong deliverable paths.
 
 STRICT VERDICT RULE:
-- If ANY automated check prints `False`, fails, shows a missing required table/section/clause, or reveals a violated limit or cross-file mismatch, you MUST reply starting with `BLOCKING_DEFECTS:` followed by a concise numbered list of concrete, verified defects (with exact file paths & numbers). NEVER return `AUDIT_PASS` when any check failed or returned `False`.
+- If ANY automated check prints `False`, fails, shows unserved endpoints/clashes/missing required sections/register gaps, or reveals a violated limit or cross-file mismatch, you MUST reply starting with `BLOCKING_DEFECTS:` followed by a concise numbered list of concrete, verified defects (with exact file paths & numbers). NEVER return `AUDIT_PASS` when any check failed or returned `False`.
 - ONLY if EVERY hard requirement holds with zero discrepancies, reply with the exact single token:
 AUDIT_PASS"""
 
@@ -95,14 +96,15 @@ def build_auditor_prompt(
   ]
   return (
       "### Task Instruction\n"
-      f"{instruction[:14000]}\n\n"
+      f"{instruction[:12000]}\n\n"
       "### Deterministic Pre-Check Digest (PASSED)\n"
       f"Checked deliverables: {', '.join(checked_paths[:20]) or '(none)'}\n"
       "Modified files:\n"
       + ("\n".join(mod_lines) if mod_lines else "(none)")
       + "\n\n### Worker Summary\n"
-      f"{worker_summary[:4000]}\n\n"
-      "Perform targeted read-only verification on the deliverables (at most 5 tool calls), "
+      f"{worker_summary[:3500]}\n\n"
+      "Perform targeted read-only verification on the deliverables (at most 3 tool calls; "
+      "combine checks into one Python script where possible), "
       "then return `AUDIT_PASS` or `BLOCKING_DEFECTS:`."
   )
 
@@ -113,7 +115,7 @@ async def run_conditional_eor_audit(
     checked_paths: list[str],
     modified_files: list[dict[str, Any]],
     worker_summary: str,
-    max_turns: int = 6,
+    max_turns: int = 4,
 ) -> AuditVerdict:
   """Runs a bounded fresh-context read-only EOR audit reusing `agent.stream`."""
   read_only_tools = [
@@ -164,7 +166,7 @@ async def run_conditional_eor_audit(
         audit_messages.append({
             "role": "tool",
             "tool_call_id": call["id"],
-            "content": result[:12000],
+            "content": result[:8000],
         })
     return AuditVerdict(passed=True, skipped_reason="max_turns_reached")
   except Exception as exc:  # pylint: disable=broad-except

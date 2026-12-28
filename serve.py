@@ -844,7 +844,11 @@ class Agent:
         self.effort, enabled=self.cfg.enable_phased_effort
     )
     self._known_sizes: dict[str, int] = {}
+    self._accessed_paths: set[str] = set()
+    self._accessed_bash_cmds: list[str] = []
+    self._tool_turns = 0
     self._audit_repairs_used = 0
+    self._opt_polish_used = 0
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -865,7 +869,10 @@ class Agent:
     if self.cfg.enable_recon:
       mcp_names = sorted({srv.name for srv, _ in self.mcp.values()})
       manifest, recon_data = await run_phase0_recon(
-          self.session, self.session.instruction, mcp_names=mcp_names
+          self.session,
+          self.session.instruction,
+          mcp_names=mcp_names,
+          enable_corpus_harvest=self.cfg.enable_corpus_harvest,
       )
       for f_entry in recon_data.get("files") or []:
         self._known_sizes[f_entry["path"]] = int(f_entry.get("size", 0))
@@ -924,7 +931,12 @@ class Agent:
           final_candidate = text or self.session.final_message
           if self.cfg.enable_probe:
             report = await run_deterministic_probe(
-                self.session, self.session.instruction, final_candidate
+                self.session,
+                self.session.instruction,
+                final_candidate,
+                accessed_paths=sorted(self._accessed_paths),
+                accessed_bash_blob="\n".join(self._accessed_bash_cmds[-80:]),
+                repair_round=self.thrash_breaker.rounds_used,
             )
             mod_paths = [m["path"] for m in report.modified_files]
             if self.cfg.enable_rollback:
@@ -1000,6 +1012,38 @@ class Agent:
                   continue
               elif skip_why:
                 await self.session.log(f"auditor: skipped ({skip_why})")
+            # Post-gate rollback-protected bounded optimization polish (max 1 pass)
+            if (
+                self.cfg.enable_opt_polish
+                and self.cfg.enable_rollback
+                and self._opt_polish_used < 1
+                and self.rollback.has_snapshot
+                and self.rollback.best_defect_count == 0
+                and len(report.modified_files) > 0
+                and self._tool_turns <= 28
+                and self.prompt_tokens < 110_000
+                and re.search(
+                    r"\b(minimiz|maximiz|lowest\s+cost|shortest|life[-\s]cycle\s+cost|\blcc\b|optimal|capital\s+cap|objective|bound)\b",
+                    self.session.instruction or "",
+                    re.I,
+                )
+            ):
+              left_opt = self.session.time_left()
+              if left_opt is None or left_opt >= 600:
+                self._opt_polish_used += 1
+                self.effort_ctrl.enter_repair_or_audit()
+                self.messages.append({
+                    "role": "user",
+                    "content": (
+                        "[Bounded Optimization Polish (1 pass, rollback-protected)] "
+                        "All deterministic gates passed and your safe deliverable is snapshotted. "
+                        "If you can tighten the quantitative objective (e.g., lower cost, shorter clash-free route length, "
+                        "or tighter compliant margin) WITHOUT violating ANY hard gate, do so in <= 3 tool calls and re-verify; "
+                        "otherwise confirm the current deliverable is already near-optimal and reply with your final summary."
+                    ),
+                })
+                nudges, head = 0, ""
+                continue
           return final_candidate
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
@@ -1011,6 +1055,7 @@ class Agent:
         })
         continue
       nudges, head = 0, ""
+      self._tool_turns += 1
       self.effort_ctrl.record_turn([c["name"] for c in reply.calls.values()])
       for call, args in zip(reply.calls.values(), arguments):
         result = (
@@ -1689,6 +1734,8 @@ class Agent:
     Returns:
       Formatted exit code and command output string.
     """
+    if command:
+      self._accessed_bash_cmds.append(command[:1200])
     cap = int(self.session.limits.get("exec_timeout_sec") or 600)
     left = self.session.time_left()
     if left is not None:
@@ -1715,6 +1762,7 @@ class Agent:
       Decoded file contents, or a notice if the file is binary or empty.
     """
     resolved = self.path(path)
+    self._accessed_paths.add(resolved)
     if self.cfg.enable_vision_guard:
       guard_msg = check_binary_read_guard(
           resolved, size_bytes=self._known_sizes.get(resolved)
