@@ -288,5 +288,156 @@ class TestStage3M3CompactorAndEffort(unittest.TestCase):
         self.assertEqual(ctrl.effort_for_next_call(), {"reasoning_effort": "high"})
 
 
+class TestArchAv4Upgrades(unittest.TestCase):
+    def test_phase0_clause_harvester_and_unread_governing_docs_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for i in range(1, 13):
+                (root / f"Spec_Section_{i:02d}.md").write_text(
+                    f"Section 26 05 {i:02d}\nR-2605-{i:02d}: Conductor ampacity must not exceed 75C rating.\n",
+                    encoding="utf-8",
+                )
+            (root / "AHJ_Plan_Check_01.md").write_text(
+                "AHJ Comment: Minimum clearance shall be 1200 mm under IBC 2024.\n",
+                encoding="utf-8",
+            )
+            (root / "Addendum_02.txt").write_text(
+                "ADD-02 supersedes Bid Rev 0: Maximum drift ratio must not exceed L/400.\n",
+                encoding="utf-8",
+            )
+            snap = root / "_snap.json"
+            c_idx = root / "_corpus_index.md"
+            c_docs = root / "_corpus_docs.json"
+
+            proc = subprocess.run(
+                [sys.executable, "-c", RECON_CONTAINER_SCRIPT, str(root), str(snap), "1", str(c_idx), str(c_docs)],
+                capture_output=True, text=True, check=True,
+            )
+            data = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertTrue(data["harvest"]["enabled"])
+            self.assertGreaterEqual(data["harvest"]["docs_indexed"], 14)
+            self.assertGreaterEqual(data["harvest"]["clauses_found"], 14)
+            self.assertTrue(c_idx.is_file())
+            self.assertIn("ADD-02", c_idx.read_text(encoding="utf-8"))
+
+            # Deliver a sparse 5-row compliance register WITHOUT reading AHJ/Addendum or corpus index
+            reg = root / "compliance_register.csv"
+            reg.write_text("id,status\nR1,ok\nR2,ok\nR3,ok\nR4,ok\nR5,ok\n", encoding="utf-8")
+            payload = json.dumps({
+                "workdir": str(root),
+                "snapshot_path": str(snap),
+                "corpus_docs_path": str(c_docs),
+                "corpus_index_path": str(c_idx),
+                "self_verifier_path": str(root / "_no_verifier.py"),
+                "expected_paths": [str(reg)],
+                "final_message": "Done.",
+                "accessed_paths": [],
+                "accessed_bash_blob": "",
+                "repair_round": 0,
+            })
+            p1 = subprocess.run(
+                [sys.executable, "-c", PROBE_CONTAINER_SCRIPT, payload],
+                capture_output=True, text=True, check=True,
+            )
+            r1 = json.loads(p1.stdout.strip().splitlines()[-1])
+            joined1 = "\n".join(r1["blocking_defects"])
+            self.assertFalse(r1["passed"])
+            self.assertIn("UNREAD_GOVERNING_DOCS", joined1)
+            self.assertIn("REGISTER_LOW_COVERAGE", joined1)
+
+            # Once corpus index is consulted and register has >= 15 rows, both pass cleanly
+            reg.write_text("id,status\n" + "\n".join(f"R{i},ok" for i in range(1, 20)) + "\n", encoding="utf-8")
+            payload2 = json.dumps({
+                "workdir": str(root),
+                "snapshot_path": str(snap),
+                "corpus_docs_path": str(c_docs),
+                "corpus_index_path": str(c_idx),
+                "self_verifier_path": str(root / "_no_verifier.py"),
+                "expected_paths": [str(reg)],
+                "final_message": "Done with full register.",
+                "accessed_paths": [str(c_idx)],
+                "accessed_bash_blob": "",
+                "repair_round": 0,
+            })
+            p2 = subprocess.run(
+                [sys.executable, "-c", PROBE_CONTAINER_SCRIPT, payload2],
+                capture_output=True, text=True, check=True,
+            )
+            r2 = json.loads(p2.stdout.strip().splitlines()[-1])
+            self.assertTrue(r2["passed"], msg=f"Unexpected defects: {r2['blocking_defects']}")
+
+    def test_graph_dangling_edge_thin_spec_and_self_verifier_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for i in range(5):
+                (root / f"input_{i}.txt").write_text("project input\n", encoding="utf-8")
+            snap = root / "_snap.json"
+            subprocess.run(
+                [sys.executable, "-c", RECON_CONTAINER_SCRIPT, str(root), str(snap), "0"],
+                capture_output=True, text=True, check=True,
+            )
+
+            # 1. JSON with dangling graph edge endpoint UTILITY
+            graph_json = root / "site_graph.json"
+            graph_json.write_text(
+                json.dumps({"nodes": [{"id": "SUB_1"}, {"id": "BLDG_A"}], "edges": [{"from": "UTILITY", "to": "SUB_1"}]}),
+                encoding="utf-8",
+            )
+            # 2. Thin specification file (< 180 words)
+            thin_spec = root / "Division_26_Specifications.md"
+            thin_spec.write_text("# Division 26\nShort stub specification.\n", encoding="utf-8")
+            # 3. Technical deliverable script without self-verifier
+            out_dir = root / "output"
+            out_dir.mkdir()
+            sol = out_dir / "solution.py"
+            sol.write_text("# routing solver\n" + "x = 1\n" * 100, encoding="utf-8")
+
+            verifier = root / "ple_verify_all.py"
+            payload = json.dumps({
+                "workdir": str(root),
+                "snapshot_path": str(snap),
+                "corpus_docs_path": str(root / "_missing.json"),
+                "corpus_index_path": str(root / "_missing.md"),
+                "self_verifier_path": str(verifier),
+                "expected_paths": [str(graph_json), str(thin_spec), str(sol)],
+                "final_message": "Delivered all files.",
+                "repair_round": 0,
+            })
+            p1 = subprocess.run(
+                [sys.executable, "-c", PROBE_CONTAINER_SCRIPT, payload],
+                capture_output=True, text=True, check=True,
+            )
+            r1 = json.loads(p1.stdout.strip().splitlines()[-1])
+            joined1 = "\n".join(r1["blocking_defects"])
+            self.assertFalse(r1["passed"])
+            self.assertIn("JSON_GRAPH_DANGLING_EDGE", joined1)
+            self.assertIn("UTILITY", joined1)
+            self.assertIn("DELIVERABLE_THIN_SPEC", joined1)
+            self.assertIn("MISSING_SELF_VERIFICATION", joined1)
+
+            # Failing self-verifier must block
+            verifier.write_text("assert False, 'clash_count=19 > 0'\n", encoding="utf-8")
+            p2 = subprocess.run(
+                [sys.executable, "-c", PROBE_CONTAINER_SCRIPT, payload],
+                capture_output=True, text=True, check=True,
+            )
+            r2 = json.loads(p2.stdout.strip().splitlines()[-1])
+            self.assertIn("SELF_VERIFIER_FAILED", "\n".join(r2["blocking_defects"]))
+
+            # Fix all 3 -> clean PASS
+            graph_json.write_text(
+                json.dumps({"nodes": [{"id": "UTILITY"}, {"id": "SUB_1"}], "edges": [{"from": "UTILITY", "to": "SUB_1"}]}),
+                encoding="utf-8",
+            )
+            thin_spec.write_text("# Division 26 Specifications\n" + ("Detailed engineering requirement clause text. " * 45), encoding="utf-8")
+            verifier.write_text("print('VERIFY_ALL_PASS')\n", encoding="utf-8")
+            p3 = subprocess.run(
+                [sys.executable, "-c", PROBE_CONTAINER_SCRIPT, payload],
+                capture_output=True, text=True, check=True,
+            )
+            r3 = json.loads(p3.stdout.strip().splitlines()[-1])
+            self.assertTrue(r3["passed"], msg=f"Unexpected defects: {r3['blocking_defects']}")
+
+
 if __name__ == "__main__":
     unittest.main()
