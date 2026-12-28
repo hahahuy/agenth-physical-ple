@@ -1,0 +1,74 @@
+<database_changes>
+=== DATABASE CHANGES SUMMARY ===
+Total rows added: 7
+Total rows deleted: 0
+Total rows modified: 2
+
+2 JSON file(s) excluded from this diff (not application state):
+  .apps_data/.coordinator/checkpoint_observations/physical_time.json: not application state
+  .apps_data/.coordinator/config/config.json: not application state
+
+Tables with changes (8):
+  .apps_data/openproject/openproject_dump.sql:journals: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:sessions: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:settings: +1 added, -0 deleted, ~1 modified
+  .apps_data/openproject/openproject_dump.sql:users: +0 added, -0 deleted, ~1 modified
+  .apps_data/openproject/openproject_dump.sql:watchers: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:work_package_hierarchies: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:work_package_journals: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:work_packages: +1 added, -0 deleted, ~0 modified
+
+(238 tables unchanged)
+
+=== Database: .apps_data/nextcloud_browser/nextcloud.db ===
+
+=== Database: .apps_data/mysql/database_dump.sql ===
+(unchanged)
+
+=== Database: .apps_data/nextcloud_browser/database_dump.sql ===
+
+=== Database: .apps_data/openproject/openproject_dump.sql ===
+
+--- Table: journals ---
+Rows Added (1):
+  {"id": 59, "journable_type": "WorkPackage", "journable_id": 47, "user_id": 4, "notes": "", "created_at": "2026-12-28 10:46:36.229396+00", "version": 1, "updated_at": "2026-12-28 10:46:36.251589+00", "data_type": "Journal::WorkPackageJournal", "data_id": 108, "cause": "{}", "validity_period": "[\"2026-12-28 10:46:36.229396+00\",)", "restricted": "false"}
+
+--- Table: sessions ---
+Rows Added (1):
+  {"id": 8, "session_id": "2::8c5ac11c5610f4de3608eec70f2515812f2b0a4b67094042859f360012a673a0", "data": "BAh7C0kiDXBsYXRmb3JtBjoGRUZJIgxVbmtub3duBjsAVEkiDGJyb3dzZXIG\nOwBGSSIUVW5rbm93biBCcm93c2VyBjsAVEkiFGJyb3dzZXJfdmVyc2lvbgY7\nAEZJIgYwBjsAVEkiDHVzZXJfaWQGOwBGaQlJIg91cGRhdGVkX2F0BjsARkl1\nOglUaW1lDYqvH4DRWTyxCjoNbmFub19udW1pAYs6DW5hbm9fZGVuaQY6DXN1\nYm1pY3JvIgcTkDoLb2Zmc2V0aQA6CXpvbmVJIghVVEMGOwBGSSIQX2NzcmZf\ndG9rZW4GOwBGSSIwcUU2N1NmYmkzd0kyMF9HNHdBTGdhcnpMTWNWMUVndWFH\nVlV1eEhUTzFydwY7AEY=\n", "updated_at": "2026-12-28 10:44:19.948725+00", "user_id": 4}
+
+--- Table: settings ---
+Rows Added (1):
+  {"id": 177, "name": "installation_uuid", "value": "606e9b24-49a2-4e1e-9d0e-6b17d0980230", "updated_at": "2026-12-28 10:44:19.856667+00"}
+Rows Modified (1):
+  Before: {"id": 176, "name": "host_name", "value": "127.0.0.1:5009", "updated_at": "2026-12-28 10:43:40.363424+00"}
+  After:  {"id": 176, "name": "host_name", "value": "localhost:5008", "updated_at": "2026-12-28 10:44:19.661189+00"}
+
+
+--- Table: users ---
+Rows Modified (1):
+  Before: {"id": 4, "login": "admin", "firstname": "OpenProject", "lastname": "Admin", "mail": "admin@example.net", "admin": "true", "status": 1, "last_login_on": null, "language": "en", "ldap_auth_source_id": null, "created_at": "2026-12-28 10:23:30.534064+00", "updated_at": "2026-12-28 10:23:30.534064+00", "type": "User", "identity_url": null, "first_login": "true", "force_password_change": "false", "failed_login_count": 0, "last_failed_login_on": null, "consented_at": null, "webauthn_id": null}
+  After:  {"id": 4, "login": "admin", "firstname": "OpenProject", "lastname": "Admin", "mail": "admin@example.net", "admin": "true", "status": 1, "last_login_on": "2026-12-28 10:44:19.750707+00", "language": "en", "ldap_auth_source_id": null, "created_at": "2026-12-28 10:23:30.534064+00", "updated_at": "2026-12-28 10:44:19.778304+00", "type": "User", "identity_url": null, "first_login": "false", "force_password_change": "false", "failed_login_count": 0, "last_failed_login_on": null, "consented_at": null, "webauthn_id": null}
+
+
+--- Table: watchers ---
+Rows Added (1):
+  {"id": 13, "watchable_type": "WorkPackage", "watchable_id": 47, "user_id": 4}
+
+--- Table: work_package_hierarchies ---
+(no stable row key: a changed row shows as one deleted row and one added row)
+Rows Added (1):
+  {"ancestor_id": 47, "descendant_id": 47, "generations": 0}
+
+--- Table: work_package_journals ---
+Rows Added (1):
+  {"id": 108, "type_id": 1, "project_id": 3, "subject": "PTO Determination and Record Review \u2014 Corwyn Office Complex PV (PXA-2023-0629)", "description": "# PTO Determination and Record Review \u2014 Corwyn Office Complex PV (PXA-2023-0629)\n\n**Application No.:** PXA-2023-0629  \n**Site Name:** Corwyn Office Complex PV (700 kW ac, 5 canopy inverters)  \n**Feeder:** ALN-072  \n**Customer:** Corwyn Realty Partners (Nadia Ferreira-Holt, Director of Property Operations)  \n**Requested PTO Date:** 08/04/2025  \n\n## Determination\n**Permission to Operate (PTO) can and should issue on 08/04/2025** as requested by Corwyn Realty Partners. There are **zero obstacles** standing in the way on the record as of 07/14/2025.\n\n## Summary of Record Verification\n1. **Interconnection Service Agreement (ISA):** Executed on 09/12/2024 (`ISA-Corwyn-Office-Complex`).\n2. **AHJ Approval:** City of Wrenford Electrical Permit WEP-25-0317 final approval granted on 07/02/2025.\n3. **Equipment Certification:** Vexlar VX-140C inverters (5 units, 140 kW ac each) verified on CEL-2025-Q2 (Inverters tab, row 18) and supported by Certificate of Conformance Vexlar VX-CC-25-0522 (UL 1741-SB, IEEE 1547-2018 Category III).\n4. **Witness Test:** Conducted on 07/08/2025 under switching order DO-2025-0677; witness test record WT-0629-01 signed by witness engineer M. Halbrook, P.E.; all test points passed successfully.\n5. **Utility Facilities & Telemetry:** Utility RTU installed, end-to-end point-to-point test accepted by SCADA/EMS Engineering (Marcus Deele) on 07/08/2025; POI recloser site acceptance accepted by Distribution Protection Engineering (N. Achterberg, P.E.) on 07/08/2025; revenue meter RM-0629 set and tested by Alleniom Metering on 07/08/2025; live telemetry confirmed at the System Operations Center by Shift Supervisor Lena Kovalchuk on 07/08/2025.\n\n## Items to Settle Before PTO & By Whom\n- **Corwyn Realty Partners:** Nothing. All customer-side construction, AHJ inspection, inverter documentation, and witness testing are complete and verified.\n- **Utility Engineering / SOC:** Nothing. All utility facilities, telemetry points, and protection reviews are complete, tested, and accepted. System Operations Center (Lena Kovalchuk) may issue PTO effective 08/04/2025.\n", "due_date": "2025-08-04", "category_id": null, "status_id": 1, "assigned_to_id": null, "priority_id": 8, "version_id": null, "author_id": 4, "done_ratio": null, "estimated_hours": null, "start_date": "2025-07-14", "parent_id": null, "responsible_id": null, "budget_id": null, "story_points": null, "remaining_hours": null, "derived_estimated_hours": null, "schedule_manually": "true", "duration": 16, "ignore_non_working_days": "false", "derived_remaining_hours": null, "derived_done_ratio": null}
+
+--- Table: work_packages ---
+Rows Added (1):
+  {"id": 47, "type_id": 1, "project_id": 3, "subject": "PTO Determination and Record Review \u2014 Corwyn Office Complex PV (PXA-2023-0629)", "description": "# PTO Determination and Record Review \u2014 Corwyn Office Complex PV (PXA-2023-0629)\n\n**Application No.:** PXA-2023-0629  \n**Site Name:** Corwyn Office Complex PV (700 kW ac, 5 canopy inverters)  \n**Feeder:** ALN-072  \n**Customer:** Corwyn Realty Partners (Nadia Ferreira-Holt, Director of Property Operations)  \n**Requested PTO Date:** 08/04/2025  \n\n## Determination\n**Permission to Operate (PTO) can and should issue on 08/04/2025** as requested by Corwyn Realty Partners. There are **zero obstacles** standing in the way on the record as of 07/14/2025.\n\n## Summary of Record Verification\n1. **Interconnection Service Agreement (ISA):** Executed on 09/12/2024 (`ISA-Corwyn-Office-Complex`).\n2. **AHJ Approval:** City of Wrenford Electrical Permit WEP-25-0317 final approval granted on 07/02/2025.\n3. **Equipment Certification:** Vexlar VX-140C inverters (5 units, 140 kW ac each) verified on CEL-2025-Q2 (Inverters tab, row 18) and supported by Certificate of Conformance Vexlar VX-CC-25-0522 (UL 1741-SB, IEEE 1547-2018 Category III).\n4. **Witness Test:** Conducted on 07/08/2025 under switching order DO-2025-0677; witness test record WT-0629-01 signed by witness engineer M. Halbrook, P.E.; all test points passed successfully.\n5. **Utility Facilities & Telemetry:** Utility RTU installed, end-to-end point-to-point test accepted by SCADA/EMS Engineering (Marcus Deele) on 07/08/2025; POI recloser site acceptance accepted by Distribution Protection Engineering (N. Achterberg, P.E.) on 07/08/2025; revenue meter RM-0629 set and tested by Alleniom Metering on 07/08/2025; live telemetry confirmed at the System Operations Center by Shift Supervisor Lena Kovalchuk on 07/08/2025.\n\n## Items to Settle Before PTO & By Whom\n- **Corwyn Realty Partners:** Nothing. All customer-side construction, AHJ inspection, inverter documentation, and witness testing are complete and verified.\n- **Utility Engineering / SOC:** Nothing. All utility facilities, telemetry points, and protection reviews are complete, tested, and accepted. System Operations Center (Lena Kovalchuk) may issue PTO effective 08/04/2025.\n", "due_date": "2025-08-04", "category_id": null, "status_id": 1, "assigned_to_id": null, "priority_id": 8, "version_id": null, "author_id": 4, "lock_version": 0, "done_ratio": null, "estimated_hours": null, "created_at": "2026-12-28 10:46:36.229396+00", "updated_at": "2026-12-28 10:46:36.251589+00", "start_date": "2025-07-14", "responsible_id": null, "budget_id": null, "position": 1, "story_points": null, "remaining_hours": null, "derived_estimated_hours": null, "schedule_manually": "true", "parent_id": null, "duration": 16, "ignore_non_working_days": "false", "derived_remaining_hours": null, "derived_done_ratio": null, "project_phase_id": null}
+
+=== Database: .apps_data/wiki_js/wiki_dump.sql ===
+
+=== Database: json ===
+</database_changes>

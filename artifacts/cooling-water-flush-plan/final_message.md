@@ -1,0 +1,15 @@
+I have successfully resolved the missing deliverable issue by copying `submission.zip` to `/filesystem/output/submission.zip` (as well as maintaining the copy in the task directory). 
+
+### Summary of Delivered Files (`/filesystem/output/submission.zip` & task output directory)
+1. **`flush_plan.csv`**: Detailed stage-by-stage hydraulic, operational, and discharge parameters for all eight tie-in-bounded circuits (C1 through C8) covering HYDRO, INITIAL_FLUSH, CHEM_CLEAN, DRAIN_RINSE, PASSIVATE, HOLD, and FINAL_FILL.
+2. **`chemistry_plan.csv`**: Chemical cleaning products (CL-100 for carbon steel/copper; CL-210 for neutral cleaning of aluminum and galvanized steel) and treatment programs (Molybdate-Azole and Polysilicate) with package rounding, concentrations, and target pH/residual bands.
+3. **`acceptance_matrix.csv`**: Acceptance gates and numeric thresholds for Rinse, Passivation, Discharge (40 CFR 403 / SW-03), and Turnover.
+4. **`schedule.csv`**: Chronological activity network from hour 0 (mobilisation) through day 47 (TM-4 turnover), aligning equipment occupancy, skid hire, crew shifts, and water draws within site constraints.
+5. **`resources.json`**: Complete resource allocations covering skid utilization (`skid_assignment`), water usage (`water_profile`), effluent routing (`discharge_profile`), electrical power capacity checks (`power_check`), chemical procurement (`chemical_orders`), and detailed financial cost breakdown (`cost`).
+6. **`constraint_register.csv`**: Complete register citing governing IFC specifications, public standards (UFC 3-230-13, 40 CFR 403, 29 CFR 1910.1200), site memos, and vendor data applied across the campaign.
+7. **`MOP.md`**: Method of Procedure narrative, conflict resolutions, defect tracking, hazard communication safety protocols, and the design basis stating the governing constraint and relative margin for every circuit.
+
+### Key Results
+- **Campaign Cost & Duration**: Total campaign cost optimized to **$66,897.00** (comprising skid rentals, crew shifts, metered water supply, and whole-package chemical procurement) with zero un-permitted discharges or allocation overruns. All activities successfully completed well in advance of the contractual turnover date TM-4 (Day 47 / 1,128 h).
+- **Metallurgy & Treatment Compliance**: Correctly identified mixed metallurgies including carbon steel, stainless steel, copper, aluminum cold plates (Circuit C6 receiving neutral cleaner CL-210 and polysilicate inhibitor PS-330 per UFC 3-230-13), and galvanized steel risers/tanks (Circuit C8 receiving neutral cleaner CL-210).
+- **Hydraulics & Safety**: All circuit flushing flows met or exceeded the 4.0 ft/s (for PHE/cold-plate circuits) and 2.0 ft/s (for general circuits) velocity requirements against available skid head curves (FS-600-A, FS-600-B, FS-1200-A). All hydrostatic tests verified against CX-02 and pressure charts TR-0412–TR-0419.

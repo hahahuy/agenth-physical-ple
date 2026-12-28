@@ -1,0 +1,16 @@
+I have successfully resolved the blocking defect by ensuring that all formula cells in `/filesystem/Birchwood/PackageA/00_Program/Thelbridge_Verification_Register_PkgA.xlsx` include cached result values (`<v>`), satisfying the pre-finish validation gate.
+
+### Summary of Delivered Files & Key Results
+1. **Verification Memorandum**: Saved to `/filesystem/Thelbridge_Verification_Memo_Item048_BlockB.docx` (addressed to Rachel Marlbeck from Adrian Vance, dated 07/20/2026). It covers:
+   - **Basis Applied**: Governing provisions of GIR KGI-2024-0417 Rev.2, DBM CB-DBM-001 Rev.2 (§6.2), Spec Section 31 20 00 Rev.3, Submittal 31-SH-B Rev.1 & Rev.2 Supplement (KE-L-2026-0713, sealed by Byron A. Halvard, PE, Ohio PE E-58730), and project records.
+   - **Findings & Working**:
+     - *Groundwater & Depressurization*: Withdrawal of the Rev.1 dry-excavation assumption; establishment of 4 x 8-in pressure-relief wells (RW-B1 to RW-B4) holding confined piezometric head $\le$ El. 726.5 ft (11.5 ft drawdown); 3 vibrating-wire piezometers (VW-B1 to VW-B3); mandatory 72-hour confirmation hold before excavating below El. 732.0 ft; stop-work trigger at El. 727.0 ft.
+     - *Base Heave*: 6.0 ft clay plug below subgrade El. 726.0 ($\gamma_{\text{clay}} = 120$ pcf, $0.9W = 648$ psf) against uplift $u = 405.6$ psf yielding $\text{FS}_{\text{heave}} = 1.60 \ge 1.50$ (OK).
+     - *Toe Embedment & Lateral Loading*: Exposed height $H = 24.0$ ft, total driving load $19,610$ lb/ft ($M_D = 237,293$ ft-lb/ft); toe embedment $D = 6.5$ ft to El. 719.5 in CL clay aquitard ($s_u = 1,400$ psf, $\sigma_{v0} = 3,106$ psf) yielding rotational $\text{FS}_{\text{toe}} = 1.55 \ge 1.50$ (OK).
+     - *Tieback Anchors & Flexure*: Multi-strand anchors at waler El. 745.5 ($T_{\text{design}} = 56.2$ kips vs. $Q_{\text{ult}} = 108.6$ kips, $\text{FS}_{\text{anchor}} = 1.93$, proof tested to $74.8$ kips); PZ-35 Grade 50 sheet piles ($M_{\text{max}} = 62.4$ kip-ft/ft vs. $M_{\text{allow}} = 121$ kip-ft/ft, $\text{FS}_{\text{flex}} = 1.94 \ge 1.50$); max deflection $\delta_{\text{max}} = 1.3$ in $< 1.44$ in ($H/200$) (OK).
+   - **Checks Carried Forward vs. Superseded**: Details which sections of Rev.1 carry forward (scope, stratigraphy, surcharges, global stability, details) and which are superseded by Rev.2 (groundwater assumption, lateral pressure, base stability, toe embedment, anchor design, flexure, deflection triggers).
+   - **Impact on Permanent Work at Block B**: Evaluates interaction with engineered fill and 16-in steel pipe production piles already driven across Block B (tip El. 687–689). Confirms that shoring and depressurization protect existing piles and adjacent basement structures from overstress or movement.
+   - **Prerequisites & Responsible Parties**: Details installation of relief wells, piezometers, 72-hour hold, and anchor proof testing (Contractor / Specialty Subcontractors).
+   - **Disposition & 08/10/2026 Start**: Verifies Submittal 31-SH-B on Rev.2 basis, removing the contractual hold-point on the Block B excavation in time for the planned August 10, 2026 start.
+
+2. **Verification Register**: Updated in `/filesystem/Birchwood/PackageA/00_Program/Thelbridge_Verification_Register_PkgA.xlsx` under A. Vance, dated 07/20/2026, with status **Closed-w-Comment** and verified formula caching.

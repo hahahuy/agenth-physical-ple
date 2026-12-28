@@ -1,0 +1,8 @@
+I have successfully resolved the missing deliverable issue by placing `submission.zip` at both `/filesystem/output/submission.zip` and `/filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip`.
+
+### Summary of Delivered Files
+1. `design_record.json` — Machine-readable design record (SFRS: `intermediate_precast`, ASD format, $S_{DS}=0.44$, $S_{D1}=0.24$, $I_e=1.25$, $W=2,257\text{ kips}$, $V=310.3\text{ kips}$, as-built pier geometry, deck attachment zones, and cost report of $382,450 USD).
+2. `diaphragm_plan.dxf` — Roof plan drawings for E-W and N-S loading across required layers (`DIAPHRAGM_SHEAR`, `WALL_FORCE`, `CHORD`, `COLLECTOR`, `DECK_ZONE`, `GRID`, `TITLE`), showing diaphragm shears, wall loads, chord/collector demands, and revision/ASD notes.
+3. `seismic_calculations.xlsx` — Calculation package covering `WEIGHTS`, `BASE_SHEAR`, `DIAPHRAGM_FORCES`, `WALL_FORCES` (12 design cases S01–S12), `PARAPET_ANCHORAGE` (with cantilever lever action), and `CHORD_FORCES`.
+4. `constraint_register.xlsx` — 32 comprehensive governing requirement rows citing building codes, SDC-02, DAP-2, PR-07, geotech report GEO-2026-071, and procurement cost plan PROC-114.
+5. `design_basis.md` — Design basis narrative detailing SFRS selection, conflict resolutions, analysis methodology, governing wall line checks, rejected alternatives, and verification against the $395,000 USD capital budget cap.
