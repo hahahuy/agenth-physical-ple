@@ -528,12 +528,13 @@ if repair_round == 0 and high_auth_docs and not index_was_consulted and len(modi
             f"Inspect {corpus_index_path} or these governing files and verify every clause is reflected in your deliverables."
         )
 
-# 4. M2.5 Executable self-verifier gate
+# 4. M2.5 Executable self-verifier gate (ONLY on actual CAD/BIM deliverables or explicitly expected .py deliverables)
+expected_resolved = {resolve_expected(p) for p in expected_paths}
 has_tech_deliverable = any(
     ((os.path.splitext(m["path"])[1].lower() in {".ifc", ".dxf"} and m["size"] >= 400)
      or (os.path.splitext(m["path"])[1].lower() == ".py"
-         and re.search(r"(?:^|/)(?:output|submission)/", m["path"], re.I)
-         and m["size"] >= 400))
+         and m["size"] >= 400
+         and (m["path"] in expected_resolved or os.path.basename(m["path"]).lower() == "solution.py")))
     for m in modified_files
 )
 if os.path.isfile(self_verifier_path):
