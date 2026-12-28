@@ -318,11 +318,11 @@ def format_manifest(
     sample_ids = harvest.get("sample_req_ids") or []
     id_note = f" | sample IDs: {', '.join(sample_ids[:10])}" if sample_ids else ""
     lines.append(
-        f"- **Zero-Token Corpus Clause Index ready:** `{CORPUS_INDEX_PATH}` "
+        f"- **Zero-Token Corpus Checklist Index:** `{CORPUS_INDEX_PATH}` "
         f"({harvest['docs_indexed']}/{harvest.get('project_doc_count', harvest['docs_indexed'])} docs indexed, "
-        f"{harvest['clauses_found']} mandatory clauses, {harvest['req_ids_found']} IDs{id_note}). "
-        "Query/sweep this index early via `bash` (`python3`/`grep`) to ensure 100% recall of ALL governing "
-        "clauses and compliance-register rows without wasting turns re-opening every document!"
+        f"{harvest['clauses_found']} clauses, {harvest['req_ids_found']} IDs{id_note}). "
+        "Use this ONLY as a completeness checklist to verify ZERO governing docs/IDs were missed — "
+        "ALWAYS read full primary docs/addenda/RFIs directly before solving!"
     )
 
   # Highlight high-authority / revision-governing files first
@@ -356,13 +356,17 @@ def format_manifest(
     )
 
   lines.append(
-      "- **Obligations Ledger & On-Disk Self-Verification Rules:** "
-      "(1) Maintain `/tmp/obligations_ledger.md` tracking EVERY governing clause, code limit, and register item "
-      "(with `file:page` citations & units) reconciled against ALL project docs / MCP apps. "
-      "(2) For geometry/CAD/BIM/routing/code/calculation deliverables, write & run `/tmp/ple_verify_all.py` "
-      "loading your ACTUAL saved deliverables from disk and `assert`ing every hard gate (0 hard clashes, "
-      "100% endpoint/row connectivity, graph referential integrity so every edge endpoint exists in `nodes`, "
-      "exact units, and full section depth) before finishing."
+      "- **Engineering Execution Rules (High-Yield):** "
+      "(1) **Register-Everything Rule:** On compliance/constraint register tasks, EVERY governing requirement "
+      "and code limit your design satisfies MUST ALSO be logged as an explicit row in the register (unregistered "
+      "satisfied constraints earn ZERO credit) — cross-check your register against ALL project docs and "
+      f"`{CORPUS_INDEX_PATH}`. "
+      "(2) **Template-Preserving Edit Rule:** Whenever starter guide specifications, templates, or forms exist in the "
+      "workspace, COPY and EDIT them in place preserving full structure/boilerplate — NEVER rewrite a short summary from scratch. "
+      "(3) **CAD/BIM/Routing Self-Verification (ONLY for `.ifc`, `.dxf`, or `output/*.py` routing/geometry tasks):** "
+      "Write & run `/tmp/ple_verify_all.py` loading your ACTUAL saved deliverable from disk and `assert`ing 0 pairwise "
+      "building/obstacle/road overlaps & clearances, valid aspect ratios/units, 100% service-entry-to-consumer connectivity, "
+      "and graph referential integrity (every edge endpoint in `nodes`)."
   )
   lines.append("- All workspace files (path | size):")
   for f in files:

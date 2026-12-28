@@ -104,6 +104,73 @@ NAN_TOKEN_RE = re.compile(r"(?:^|[,\s:\[])(?:NaN|Infinity|-Infinity)(?:$|[,\s\]}
 REGISTER_NAME_RE = re.compile(r"register|compliance|constraint|requirement.?matrix", re.I)
 SPEC_DEPTH_RE = re.compile(r"(?:spec(?:ification)?s?|division[-_\s]?\d+|section[-_\s]?\d{2})", re.I)
 MEMO_DEPTH_RE = re.compile(r"(?:memo|report|study|validation|review|basis|disposition|response)", re.I)
+CSI_CODE_RE = re.compile(r"\b(\d{2})[\s_-](\d{2})[\s_-](\d{2})\b")
+
+def _docx_word_count(raw: bytes) -> int:
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            if "word/document.xml" not in zf.namelist():
+                return 0
+            root = ET.fromstring(zf.read("word/document.xml"))
+            text = " ".join((t.text or "") for t in root.iter() if t.tag.rsplit("}", 1)[-1] == "t")
+            return len(re.findall(r"[A-Za-z0-9_]+", text))
+    except Exception:
+        return 0
+
+def _build_template_word_index():
+    # Indexes starter guide/template text & docx files by CSI code and normalized stem.
+    idx_csi = {}
+    idx_stem = {}
+    for path, meta in baseline.items():
+        if re.search(r"(?:^|/)(?:output|submission|artifacts)/", path, re.I):
+            continue
+        ext = (meta.get("ext") or os.path.splitext(path)[1]).lower()
+        sz = int(meta.get("size") or 0)
+        if ext not in {".docx", ".md", ".txt"} or sz < 4000 or sz > 12 * 1024 * 1024:
+            continue
+        if not os.path.isfile(path):
+            continue
+        try:
+            raw = open(path, "rb").read()
+            wc = _docx_word_count(raw) if ext == ".docx" else len(re.findall(r"[A-Za-z0-9_]+", raw.decode("utf-8", "replace")))
+        except Exception:
+            continue
+        if wc < 400:
+            continue
+        bn = os.path.basename(path)
+        m = CSI_CODE_RE.search(bn)
+        if m:
+            code = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+            if wc > idx_csi.get(code, (0, ""))[0]:
+                idx_csi[code] = (wc, path)
+        stem = re.sub(r"[^a-z0-9]+", "", os.path.splitext(bn)[0].lower())
+        if len(stem) >= 6 and wc > idx_stem.get(stem, (0, ""))[0]:
+            idx_stem[stem] = (wc, path)
+    return idx_csi, idx_stem
+
+TEMPLATE_CSI_WC, TEMPLATE_STEM_WC = _build_template_word_index()
+
+def check_template_fidelity(label: str, word_count: int):
+    bn = os.path.basename(label.split(":")[-1])
+    matched = None
+    m = CSI_CODE_RE.search(bn)
+    if m:
+        code = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        if code in TEMPLATE_CSI_WC:
+            matched = TEMPLATE_CSI_WC[code]
+    if matched is None:
+        stem = re.sub(r"[^a-z0-9]+", "", os.path.splitext(bn)[0].lower())
+        if stem in TEMPLATE_STEM_WC:
+            matched = TEMPLATE_STEM_WC[stem]
+    if matched is not None:
+        src_wc, src_path = matched
+        if src_wc >= 500 and word_count < int(src_wc * 0.35):
+            ratio = word_count / max(src_wc, 1)
+            blocking.append(
+                f"TEMPLATE_FIDELITY_STUB: {label} has only {word_count} words vs starter guide/template "
+                f"`{src_path}` ({src_wc} words, ratio={ratio:.2f} < 0.35). Copy the starter guide template "
+                "and edit it IN PLACE preserving full boilerplate/sections — NEVER rewrite a short summary from scratch!"
+            )
 
 def resolve_expected(p: str) -> str:
     return p if p.startswith("/") else os.path.join(workdir, p)
@@ -331,7 +398,8 @@ def check_text_depth_and_placeholders(label: str, text: str):
             check_register_count(label, len(trows) - 1)
     if len(baseline) >= 4:
         words = len(re.findall(r"[A-Za-z0-9_]+", text))
-        base = os.path.basename(label)
+        check_template_fidelity(label, words)
+        base = os.path.basename(label.split(":")[-1])
         if SPEC_DEPTH_RE.search(base) and words < 180:
             blocking.append(
                 f"DELIVERABLE_THIN_SPEC: {label} has only {words} words (<180). "
@@ -487,9 +555,10 @@ if os.path.isfile(self_verifier_path):
 elif repair_round == 0 and has_tech_deliverable:
     blocking.append(
         f"MISSING_SELF_VERIFICATION: technical CAD/BIM/routing/code deliverable detected without `{self_verifier_path}`. "
-        f"Write and run `{self_verifier_path}` loading your ACTUAL saved deliverable from disk and asserting EVERY hard gate "
-        "(0 hard clashes, 100% endpoint/row connectivity, schema graph integrity where every edge endpoint exists in `nodes`, "
-        "and exact units/bounds) — exit 0 only when ALL checks pass."
+        f"Write and run `{self_verifier_path}` loading your ACTUAL saved deliverable from disk and asserting EVERY geometric & topological hard gate: "
+        "(a) 0 pairwise building/equipment/obstacle/road overlaps & clearances, (b) valid bounding-box aspect ratios & exact units, "
+        "(c) 100% network/service connectivity from source/service entry to every served consumer/row, and "
+        "(d) schema graph referential integrity (every edge endpoint exists in `nodes`) — exit 0 only when ALL checks pass."
     )
 
 # 5. Check final_message quality (critical for 14/29 rubric tasks)

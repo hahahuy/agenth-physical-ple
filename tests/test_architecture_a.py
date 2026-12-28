@@ -438,6 +438,69 @@ class TestArchAv4Upgrades(unittest.TestCase):
             r3 = json.loads(p3.stdout.strip().splitlines()[-1])
             self.assertTrue(r3["passed"], msg=f"Unexpected defects: {r3['blocking_defects']}")
 
+    def test_template_fidelity_stub_guard_on_docx_in_zip(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            guides = root / "guides"
+            guides.mkdir()
+            for i in range(4):
+                (root / f"ref_{i}.txt").write_text("ref\n", encoding="utf-8")
+
+            def make_docx(p: Path, body: str) -> None:
+                xml = (
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    f"<w:body><w:p><w:r><w:t>{body}</w:t></w:r></w:p></w:body></w:document>"
+                )
+                with zipfile.ZipFile(p, "w") as zf:
+                    zf.writestr("word/document.xml", xml)
+
+            src_guide = guides / "26 05 73 POWER SYSTEM STUDIES.docx"
+            full_text = "PART 1 GENERAL engineering specification requirement clause detail. " * 140
+            make_docx(src_guide, full_text)
+            snap = root / "_snap.json"
+            subprocess.run(
+                [sys.executable, "-c", RECON_CONTAINER_SCRIPT, str(root), str(snap), "0"],
+                capture_output=True, text=True, check=True,
+            )
+
+            # Stubbed rewrite (220 words vs 980 words starter guide -> ratio 0.22 < 0.35!)
+            stub_docx = root / "stub.docx"
+            make_docx(stub_docx, "Short rewritten summary section detail clause. " * 36)
+            sub_zip = root / "submission.zip"
+            with zipfile.ZipFile(sub_zip, "w") as zf:
+                zf.write(stub_docx, "specs/26 05 73 POWER SYSTEM STUDIES.docx")
+
+            payload = json.dumps({
+                "workdir": str(root),
+                "snapshot_path": str(snap),
+                "corpus_docs_path": str(root / "_missing.json"),
+                "corpus_index_path": str(root / "_missing.md"),
+                "self_verifier_path": str(root / "_missing.py"),
+                "expected_paths": [str(sub_zip)],
+                "final_message": "Delivered specs.",
+                "repair_round": 0,
+            })
+            p1 = subprocess.run(
+                [sys.executable, "-c", PROBE_CONTAINER_SCRIPT, payload],
+                capture_output=True, text=True, check=True,
+            )
+            r1 = json.loads(p1.stdout.strip().splitlines()[-1])
+            self.assertFalse(r1["passed"])
+            self.assertIn("TEMPLATE_FIDELITY_STUB", "\n".join(r1["blocking_defects"]))
+
+            # Edit starter guide in place preserving full length -> PASS!
+            edited_docx = root / "edited.docx"
+            make_docx(edited_docx, full_text + " Project-specific updated fault duty 65 kAIC.")
+            with zipfile.ZipFile(sub_zip, "w") as zf:
+                zf.write(edited_docx, "specs/26 05 73 POWER SYSTEM STUDIES.docx")
+            p2 = subprocess.run(
+                [sys.executable, "-c", PROBE_CONTAINER_SCRIPT, payload],
+                capture_output=True, text=True, check=True,
+            )
+            r2 = json.loads(p2.stdout.strip().splitlines()[-1])
+            self.assertTrue(r2["passed"], msg=f"Unexpected defects: {r2['blocking_defects']}")
+
 
 if __name__ == "__main__":
     unittest.main()
