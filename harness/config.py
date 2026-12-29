@@ -37,6 +37,8 @@ class HarnessConfig:
     enable_opt_polish: bool = False
     max_probe_repairs: int = 3
     max_audit_repairs: int = 1
+    max_total_tokens: int = 94_000_000
+    max_vision_images: int = 4
 
     @classmethod
     def from_env(cls) -> HarnessConfig:
@@ -45,7 +47,7 @@ class HarnessConfig:
         return cls(
             model_name=model,
             reasoning_effort=effort,
-            max_output_tokens=_env_int("MAX_OUTPUT_TOKENS", 32000),
+            max_output_tokens=_env_int("MAX_OUTPUT_TOKENS", 65536),
             compact_at_tokens=_env_int("COMPACT_AT_TOKENS", 150000),
             enable_recon=_env_bool("PLE_ENABLE_RECON", False),
             enable_vision_guard=_env_bool("PLE_ENABLE_VISION_GUARD", False),
@@ -58,4 +60,6 @@ class HarnessConfig:
             enable_opt_polish=_env_bool("PLE_ENABLE_OPT_POLISH", False),
             max_probe_repairs=_env_int("PLE_MAX_PROBE_REPAIRS", 3),
             max_audit_repairs=_env_int("PLE_MAX_AUDIT_REPAIRS", 1),
+            max_total_tokens=_env_int("PLE_MAX_TOTAL_TOKENS", 94_000_000),
+            max_vision_images=_env_int("PLE_MAX_VISION_IMAGES", 4),
         )

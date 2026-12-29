@@ -502,5 +502,120 @@ class TestArchAv4Upgrades(unittest.TestCase):
             self.assertTrue(r2["passed"], msg=f"Unexpected defects: {r2['blocking_defects']}")
 
 
+class TestArchAv43Hardening(unittest.TestCase):
+    def test_native_xhigh_preserved_on_gemini4_neon(self) -> None:
+        ctrl = PhasedEffortController(
+            {"reasoning_effort": "xhigh"},
+            enabled=True,
+            model_name="google-cloud/gemini-4-neon",
+        )
+        self.assertEqual(ctrl.effort_for_next_call(), {"reasoning_effort": "medium"})
+        ctrl.record_turn(["write_file"])
+        # Omitting reasoning_effort on Vertex Stage 2 preserves native xhigh without explicit-xhigh 400
+        self.assertEqual(ctrl.effort_for_next_call(), {})
+        self.assertEqual(ctrl.effort_for_next_call(is_summary=True), {"reasoning_effort": "low"})
+
+        changed, nxt = downgrade_effort_on_error(
+            {"reasoning_effort": "xhigh"},
+            "Thinking level XHIGH is not supported",
+            model_name="google-cloud/gemini-4-neon",
+        )
+        self.assertTrue(changed)
+        self.assertEqual(nxt, {})
+
+    def test_bounded_read_image_loader_and_rejection(self) -> None:
+        import struct, zlib
+        from harness.vision import load_bounded_image
+
+        def make_1x1_png(p: Path) -> None:
+            def chunk(tag: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+            idat = zlib.compress(b"\x00\xff\x00\x00")
+            p.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b""))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            img = root / "plan.png"
+            make_1x1_png(img)
+
+            class LocalSession:
+                workdir = str(root)
+                async def write_file(self, path: str, content: str, append: bool = False) -> int:
+                    Path(path).write_text(content, encoding="utf-8")
+                    return len(content)
+                async def exec(self, command: str, timeout_sec: int = 30) -> dict:
+                    r = subprocess.run(["/bin/bash", "-c", command], cwd=self.workdir, capture_output=True, text=True, timeout=timeout_sec)
+                    return {"exit_code": r.returncode, "output": r.stdout + r.stderr}
+
+            sess = LocalSession()
+            msg, url = asyncio.run(load_bounded_image(sess, str(img)))
+            self.assertIsNotNone(url)
+            self.assertTrue(url.startswith("data:image/"))
+            self.assertIn("Loaded image", msg)
+
+            err_msg, bad_url = asyncio.run(load_bounded_image(sess, str(root / "doc.pdf")))
+            self.assertIsNone(bad_url)
+            self.assertIn("not a supported image", err_msg)
+
+    def test_probe_retries_once_on_transient_exec_failure(self) -> None:
+        attempts = {"n": 0}
+
+        class FlakySession:
+            workdir = "/tmp"
+            async def write_file(self, path: str, content: str, append: bool = False) -> int:
+                return len(content)
+            async def exec(self, command: str, timeout_sec: int = 90) -> dict:
+                attempts["n"] += 1
+                if attempts["n"] == 1:
+                    return {"exit_code": 1, "output": "transient container hiccup"}
+                return {"exit_code": 0, "output": json.dumps({"passed": True, "blocking_defects": [], "warnings": [], "checked_paths": [], "modified_files": []})}
+            async def log(self, msg: str) -> None:
+                pass
+
+        rep = asyncio.run(run_deterministic_probe(FlakySession(), "Check task", "Done."))
+        self.assertEqual(attempts["n"], 2)
+        self.assertTrue(rep.passed)
+
+    def test_auditor_discards_length_cut_turn_before_verdict(self) -> None:
+        from harness.auditor import run_conditional_eor_audit
+
+        class FakeReply:
+            def __init__(self, text: str, finish: str, calls: dict | None = None):
+                self.text = text
+                self.finish = finish
+                self.calls = calls or {}
+            def message(self) -> dict:
+                return {"role": "assistant", "content": self.text}
+
+        class FakeAgent:
+            tools = []
+            finish_margin = 30
+            def __init__(self) -> None:
+                self.step = 0
+                self.logged: list[str] = []
+                self.session = type("S", (), {"workdir": "/app", "log": self._log})()
+            async def _log(self, msg: str) -> None:
+                self.logged.append(msg)
+            async def report(self, reply) -> None:
+                pass
+            async def stream(self, messages, tool_choice="auto", reserve=30):
+                self.step += 1
+                if self.step == 1:
+                    return FakeReply("AUDIT_PASS (truncated mid-thought", "length", calls={0: {"id": "c1", "name": "bash", "arguments": "{bad"}})
+                return FakeReply("AUDIT_PASS", "stop")
+
+        verdict = asyncio.run(run_conditional_eor_audit(FakeAgent(), "Task", [], [{"path": "/app/a.py", "size": 1000}], "Summary"))
+        self.assertTrue(verdict.passed)
+        self.assertEqual(verdict.skipped_reason, "")
+
+    def test_submission_yaml_v43_gemini4_neon_and_caps(self) -> None:
+        yaml_text = (ROOT / "submission.yaml").read_text(encoding="utf-8")
+        self.assertIn("model_api: google-cloud/gemini-4-neon", yaml_text)
+        self.assertIn('MAX_OUTPUT_TOKENS: "65536"', yaml_text)
+        self.assertIn('PLE_MAX_TOTAL_TOKENS: "94000000"', yaml_text)
+        self.assertIn('PLE_MAX_VISION_IMAGES: "4"', yaml_text)
+
+
 if __name__ == "__main__":
     unittest.main()

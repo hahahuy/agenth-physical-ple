@@ -51,7 +51,11 @@ from harness.guards import (
 )
 from harness.probe import run_deterministic_probe
 from harness.recon import run_phase0_recon
-from harness.vision import ReadDeduplicator, check_binary_read_guard
+from harness.vision import (
+    ReadDeduplicator,
+    check_binary_read_guard,
+    load_bounded_image,
+)
 
 HARD_STOP_RE = re.compile(r"hard_budget_cap|hard_quota_exhausted|HARD_STOP", re.I)
 
@@ -145,7 +149,7 @@ client = openai.AsyncOpenAI(
 )
 
 SYSTEM = """You are an expert engineer working on a task in a Linux container. Your tools act inside it: bash (it \
-starts in {workdir}), read_file, write_file and edit_file. The container has no internet access.{mcp}
+starts in {workdir}), read_file, read_image, write_file and edit_file. The container has no internet access.{mcp}
 
 How to work:
 - Read the whole task, then look at the files you were given before choosing an approach.
@@ -224,6 +228,17 @@ TOOLS = [
         "Read a text file from the task container.",
         ["path"],
         path={"type": "string"},
+    ),
+    tool(
+        "read_image",
+        "Inspect an image file (PNG/JPG/WEBP/TIFF) visually, auto-downscaled <=2048px. "
+        "For PDF drawings, render a page to PNG with pdftoppm/fitz first.",
+        ["path"],
+        path={"type": "string"},
+        max_dim={
+            "type": "integer",
+            "description": "Max width/height in pixels (default 2048).",
+        },
     ),
     tool(
         "write_file",
@@ -825,7 +840,7 @@ class Agent:
     # Each call asks for output_limit(): output_ceiling (MAX_OUTPUT_TOKENS,
     # lowered by shrink_output when the endpoint refuses that many), or less
     # when the context window has less room beside the prompt.
-    self.output_ceiling = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
+    self.output_ceiling = int(os.environ.get("MAX_OUTPUT_TOKENS", "65536"))
     self.context_window: int | None = None  # learned from a context-full error
     self.max_output = self.output_ceiling  # the limit the last call asked for
     # max_tokens once an endpoint refuses this one
@@ -841,8 +856,12 @@ class Agent:
     self.thrash_breaker = ThrashBreaker(max_rounds=self.cfg.max_probe_repairs)
     self.rollback = VerifiedRollbackManager()
     self.effort_ctrl = PhasedEffortController(
-        self.effort, enabled=self.cfg.enable_phased_effort
+        self.effort, enabled=self.cfg.enable_phased_effort, model_name=MODEL
     )
+    self.cum_total_tokens = 0
+    self._tok_budget_warned = False
+    self._pending_images: list[tuple[str, str]] = []
+    self._vision_images_in_epoch = 0
     self._known_sizes: dict[str, int] = {}
     self._accessed_paths: set[str] = set()
     self._accessed_bash_cmds: list[str] = []
@@ -895,6 +914,17 @@ class Agent:
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
+      if self.cum_total_tokens >= self.cfg.max_total_tokens:
+        await self.session.log(
+            f"token_cap: reached {self.cum_total_tokens:,}/{self.cfg.max_total_tokens:,}; wrapping up cleanly"
+        )
+        if self.cum_total_tokens >= self.cfg.max_total_tokens + 2_000_000:
+          return self.session.final_message
+        return await self.finish(
+            f"Combined token usage reached {self.cum_total_tokens / 1e6:.1f}M "
+            f"(Stage-2 hard cap is 100M)."
+        )
+      prev_final = self.session.final_message
       try:
         reply = await self.complete(head=head)
       except OutOfTime:
@@ -905,6 +935,19 @@ class Agent:
       except CutOff:
         return await self.finish("Time is almost up.")
       arguments = [parse_arguments(call) for call in reply.calls.values()]
+      if reply.finish == "length" and reply.calls and any(isinstance(a, str) for a in arguments):
+        # Discard length-truncated malformed tool calls BEFORE appending to history (prevents HTTP 400 cascades).
+        self.session.final_message = prev_final
+        await self.session.log("length_cut: discarded truncated turn with incomplete tool call arguments")
+        self.messages.append({
+            "role": "user",
+            "content": (
+                f"Your previous tool call was cut off at the {self.max_output}-token output limit and discarded. "
+                "Write large files in smaller parts or reissue a concise tool call."
+            ),
+        })
+        nudges, head = 0, ""
+        continue
       if reply.text or reply.calls:
         # A turn with neither (its output went to hidden reasoning, or a content
         # filter stopped it) is not sent back: endpoints refuse an assistant
@@ -975,6 +1018,7 @@ class Agent:
             if (
                 self.cfg.enable_eor_audit
                 and self._audit_repairs_used < self.cfg.max_audit_repairs
+                and self.cum_total_tokens < int(self.cfg.max_total_tokens * 0.90)
             ):
               max_mod_bytes = max(
                   (int(m.get("size", 0)) for m in report.modified_files),
@@ -1074,6 +1118,30 @@ class Agent:
       left = self.session.time_left()
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
+      if self._pending_images:
+        for img_path, data_url in self._pending_images:
+          self.messages.append({
+              "role": "user",
+              "content": [
+                  {"type": "text", "text": f"[Attached visual from read_image: {img_path}]"},
+                  {"type": "image_url", "image_url": {"url": data_url}},
+              ],
+          })
+        self._pending_images.clear()
+      if (
+          not self._tok_budget_warned
+          and self.cum_total_tokens >= int(self.cfg.max_total_tokens * 0.85)
+      ):
+        self._tok_budget_warned = True
+        self.messages.append({
+            "role": "user",
+            "content": (
+                f"[TOKEN BUDGET WARNING] Combined usage reached {self.cum_total_tokens / 1e6:.1f}M "
+                f"of the {self.cfg.max_total_tokens / 1e6:.0f}M soft ceiling (Stage-2 hard cap is 100M, "
+                "including cached reads). Stop broad exploration now, save/package all required deliverables "
+                "to disk, run final checks, and conclude."
+            ),
+        })
       if self.prompt_tokens > self.compact_at():
         await self.compact()
 
@@ -1356,8 +1424,10 @@ class Agent:
     return True
 
   def drop_effort(self, error: str) -> bool:
-    """Downgrades or drops `reasoning_effort` when an endpoint refuses it."""
-    changed, new_effort = downgrade_effort_on_error(self.effort, error)
+    """Downgrades or omits `reasoning_effort` when an endpoint refuses it."""
+    changed, new_effort = downgrade_effort_on_error(
+        self.effort, error, model_name=MODEL
+    )
     if not changed:
       return False
     self.effort = new_effort
@@ -1457,21 +1527,19 @@ class Agent:
     )
 
   def estimate_prompt_tokens(self) -> int:
-    """Estimates prompt token count at four JSON characters per token.
-
-    Skips `output_items`, which repeat a Responses API turn's text and calls
-    plus encrypted reasoning whose length does not track its token count.
-
-    Returns:
-      Estimated number of tokens in `self.messages`.
-    """
-    return (
-        sum(
-            len(json.dumps({k: v for k, v in m.items() if k != "output_items"}))
-            for m in self.messages
-        )
-        // 4
-    )
+    """Estimates prompt token count at four JSON characters per token (bounded for images)."""
+    total = 0
+    for m in self.messages:
+      content = m.get("content")
+      if isinstance(content, list):
+        for part in content:
+          if isinstance(part, dict) and part.get("type") == "image_url":
+            total += 1500
+          else:
+            total += len(json.dumps(part)) // 4
+      else:
+        total += len(json.dumps({k: v for k, v in m.items() if k != "output_items"})) // 4
+    return total
 
   async def stream(
       self,
@@ -1633,35 +1701,30 @@ class Agent:
           reply.finish = reason if reason == "content_filter" else "length"
 
   async def record(self, reply: Reply) -> None:
-    """Updates `prompt_tokens` from `reply` and reports token usage.
-
-    Args:
-      reply: Completed `Reply` from `stream()`.
-    """
+    """Updates `prompt_tokens`, `cum_total_tokens`, and reports token usage."""
     if reply.usage is None:
-      self.prompt_tokens = self.estimate_prompt_tokens()
+      est_in = self.estimate_prompt_tokens()
+      self.prompt_tokens = est_in
+      self.cum_total_tokens += est_in + len(reply.text or "") // 4
       return
     self.prompt_tokens = reply.usage.prompt_tokens or 0
     await self.report(reply)
 
   async def report(self, reply: Reply) -> None:
-    """Reports token usage from `reply` to the evaluator session if present.
-
-    Args:
-      reply: Completed `Reply` whose `usage` should be reported.
-    """
+    """Reports token usage from `reply` to the evaluator session and cumulative counter."""
     usage = reply.usage
     if usage is None:
       return
+    in_tok = usage.prompt_tokens or 0
+    out_tok = usage.completion_tokens or 0
+    self.cum_total_tokens += max(0, in_tok) + max(0, out_tok)
     cached = (
         getattr(
             getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0
         )
         or 0
     )
-    await self.session.usage(
-        MODEL, usage.prompt_tokens or 0, usage.completion_tokens or 0, cached
-    )
+    await self.session.usage(MODEL, in_tok, out_tok, cached)
 
   async def run_tool(self, name: str, args: dict[str, Any]) -> str:
     """Dispatches a tool call by `name` and returns its clipped text output.
@@ -1689,6 +1752,7 @@ class Agent:
       handler = {
           "bash": self.bash,
           "read_file": self.read_file,
+          "read_image": self.read_image,
           "write_file": self.write_file,
           "edit_file": self.edit_file,
       }.get(name)
@@ -1781,6 +1845,24 @@ class Agent:
       if dedup_msg:
         return dedup_msg
     return data.decode("utf-8", "replace") or "(empty file)"
+
+  async def read_image(self, path: str, max_dim: int = 2048) -> str:
+    """Loads and attaches a bounded downscaled image for multimodal inspection."""
+    resolved = self.path(path)
+    self._accessed_paths.add(resolved)
+    if self._vision_images_in_epoch >= self.cfg.max_vision_images:
+      return (
+          f"[Vision Budget] Already attached {self._vision_images_in_epoch}/"
+          f"{self.cfg.max_vision_images} images in this context epoch. "
+          "Use bash/python (PIL crop/OCR) or wait until after compaction before attaching more."
+      )
+    msg, data_url = await load_bounded_image(
+        self.session, resolved, max_dim=max_dim
+    )
+    if data_url:
+      self._vision_images_in_epoch += 1
+      self._pending_images.append((resolved, data_url))
+    return msg
 
   async def write_file(
       self, path: str, content: str, append: bool = False
@@ -1954,6 +2036,7 @@ class Agent:
     )
     await self.session.log(f"context: replaced {cut - 2} messages with notes")
     self.read_dedup.reset()
+    self._vision_images_in_epoch = 0
     self.prompt_tokens = self.estimate_prompt_tokens()
     return True
 

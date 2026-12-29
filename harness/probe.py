@@ -337,6 +337,92 @@ def check_csv_bytes(label: str, raw: bytes):
     except Exception as exc:
         blocking.append(f"CSV_INVALID: {label}: {exc}")
 
+def _check_ifc_2d_overlaps(label: str, model):
+    # Pure ifcopenshell 2D AABB building overlap & aspect-ratio check (0 LLM tokens, bounded <2s).
+    try:
+        import ifcopenshell.util.placement as ifc_place
+        import time as _t
+        t0 = _t.monotonic()
+        boxes = []
+        elems = list(model.by_type("IfcBuilding"))
+        if not elems or all(getattr(e, "Representation", None) is None for e in elems):
+            # Fallback: look at named building-like proxies if buildings hold geometry via proxies
+            elems = [e for e in model.by_type("IfcBuildingElementProxy") if getattr(e, "Representation", None) is not None]
+        for ent in elems[:40]:
+            if _t.monotonic() - t0 > 2.0:
+                break
+            rep = getattr(ent, "Representation", None)
+            plc = getattr(ent, "ObjectPlacement", None)
+            if rep is None or plc is None:
+                continue
+            try:
+                mat = ifc_place.get_local_placement(plc)
+                tx, ty = float(mat[0][3]), float(mat[1][3])
+                # Extract 2D footprint dimensions from IfcRectangleProfileDef or polyline points
+                xs, ys = [], []
+                for r in getattr(rep, "Representations", None) or []:
+                    for item in getattr(r, "Items", None) or []:
+                        prof = getattr(item, "SweptArea", None)
+                        if prof is None:
+                            continue
+                        if prof.is_a("IfcRectangleProfileDef"):
+                            hx = float(prof.XDim) / 2.0
+                            hy = float(prof.YDim) / 2.0
+                            # Account for profile local offset if present
+                            px = py = 0.0
+                            pos = getattr(prof, "Position", None)
+                            if pos and getattr(pos, "Location", None):
+                                coords = pos.Location.Coordinates
+                                px, py = float(coords[0]), float(coords[1])
+                            # Rotate corners by placement 2x2 rotation
+                            r00, r01 = float(mat[0][0]), float(mat[0][1])
+                            r10, r11 = float(mat[1][0]), float(mat[1][1])
+                            for dx in (-hx, hx):
+                                for dy in (-hy, hy):
+                                    lx, ly = px + dx, py + dy
+                                    xs.append(tx + r00 * lx + r01 * ly)
+                                    ys.append(ty + r10 * lx + r11 * ly)
+                        elif prof.is_a("IfcArbitraryClosedProfileDef"):
+                            curve = getattr(prof, "OuterCurve", None)
+                            pts = getattr(curve, "Points", None) or []
+                            r00, r01 = float(mat[0][0]), float(mat[0][1])
+                            r10, r11 = float(mat[1][0]), float(mat[1][1])
+                            for pt in pts:
+                                c = getattr(pt, "Coordinates", None)
+                                if c and len(c) >= 2:
+                                    lx, ly = float(c[0]), float(c[1])
+                                    xs.append(tx + r00 * lx + r01 * ly)
+                                    ys.append(ty + r10 * lx + r11 * ly)
+                if xs and ys:
+                    name = (getattr(ent, "Name", None) or f"#{ent.id()}").strip()
+                    minx, maxx, miny, maxy = min(xs), max(xs), min(ys), max(ys)
+                    w, h = maxx - minx, maxy - miny
+                    if w > 0.1 and h > 0.1:
+                        boxes.append((name, minx, miny, maxx, maxy))
+                        asp = max(w, h) / min(w, h)
+                        if asp > 5.0:
+                            warnings.append(f"IFC_EXTREME_ASPECT: {label} entity `{name}` bbox aspect ratio {asp:.2f} > 5.0 ({w:.1f}x{h:.1f})")
+            except Exception:
+                continue
+        overlaps = []
+        for i in range(len(boxes)):
+            n1, x1a, y1a, x1b, y1b = boxes[i]
+            for j in range(i + 1, len(boxes)):
+                n2, x2a, y2a, x2b, y2b = boxes[j]
+                if n1 == n2:
+                    continue
+                ox = min(x1b, x2b) - max(x1a, x2a)
+                oy = min(y1b, y2b) - max(y1a, y2a)
+                if ox > 0.05 and oy > 0.05:
+                    overlaps.append(f"`{n1}` overlaps `{n2}` ({ox:.2f}x{oy:.2f})")
+        if overlaps:
+            blocking.append(
+                f"IFC_BUILDING_OVERLAP: {label} has {len(overlaps)} 2D footprint overlap(s): "
+                + "; ".join(overlaps[:6])
+            )
+    except Exception:
+        pass
+
 def check_ifc_bytes(label: str, raw: bytes, disk_path: str | None = None):
     head = raw[:4096].decode("utf-8", "replace")
     tail = raw[-1024:].decode("utf-8", "replace")
@@ -364,6 +450,7 @@ def check_ifc_bytes(label: str, raw: bytes, disk_path: str | None = None):
                         )
                 except Exception:
                     pass
+                _check_ifc_2d_overlaps(label, model)
         except ImportError:
             pass
         except Exception as exc:
@@ -637,6 +724,9 @@ async def run_deterministic_probe(
     await session.write_file(payload_path, json.dumps(payload), append=False)
     cmd = f"python3 {shlex.quote(script_path)} {shlex.quote(payload_path)}"
     res = await session.exec(cmd, timeout_sec=90)
+    if res.get("exit_code") != 0:
+      # Retry once on transient container exec failure/timeout before marking unchecked
+      res = await session.exec(cmd, timeout_sec=90)
     if res.get("exit_code") != 0:
       await session.log(
           f"probe: exited {res.get('exit_code')}: {(res.get('output') or '')[:200]}"

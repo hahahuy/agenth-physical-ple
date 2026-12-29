@@ -1,9 +1,9 @@
-# AgentHPhysical — Base Architecture A (PLE Serve Protocol v1)
+# AgentHPhysical — Base Architecture A v4.3 (PLE Serve Protocol v1)
 # Upstream protocol/loop base: google-research/ple/sample_submissions/custom-openai (Apache-2.0)
-# Flexible Stage 2 target: switch cleanly between `google-cloud/gemini-helium` and `google-cloud/gemini-4-neon`
-# via `python3 scripts/ple_ops.py switch-model helium|neon`.
+# Stage 2 model: google-cloud/gemini-4-neon (confirmed eligible on Kaggle's 11-model Sponsored Models
+# & Locked Pricing table: $3.00 in / $15.00 out / $0.15 cached; 0.525 ceiling).
 name: agenth-physical
-model_api: google-cloud/gemini-helium
+model_api: google-cloud/gemini-4-neon
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
@@ -11,10 +11,13 @@ serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   LOG_LEVEL: "info"
   REASONING_EFFORT: "xhigh"
-  MAX_OUTPUT_TOKENS: "32000"
+  MAX_OUTPUT_TOKENS: "65536"
   # Sweet-spot compaction band (140k-160k) to prevent >200k Context Rot & 2x surcharge
   COMPACT_AT_TOKENS: "150000"
-  # Staged Architecture A ablation flags (all 7 ON for Full Arch A; toggle to "0" for Stage 1 ablations)
+  # Stage 2 hard cap is 100M total tokens (input + cached + output); wrap up cleanly at 94M
+  PLE_MAX_TOTAL_TOKENS: "94000000"
+  PLE_MAX_VISION_IMAGES: "4"
+  # Staged Architecture A ablation flags (toggle to "0" for controlled ablations)
   PLE_ENABLE_RECON: "1"
   PLE_ENABLE_VISION_GUARD: "1"
   PLE_ENABLE_PROBE: "1"

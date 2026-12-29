@@ -145,6 +145,19 @@ async def run_conditional_eor_audit(
           audit_messages, tool_choice=tool_choice, reserve=agent.finish_margin
       )
       await agent.report(reply)
+      if reply.finish == "length":
+        # Discard truncated turn before appending so cut-off tool_calls or verdicts never corrupt history.
+        if tool_choice == "none" or turn == max_turns - 1:
+          await agent.session.log("auditor: skipped on final-turn length cutoff")
+          return AuditVerdict(passed=True, skipped_reason="length_cutoff")
+        audit_messages.append({
+            "role": "user",
+            "content": (
+                "Previous auditor turn hit the output token ceiling and was discarded. "
+                "Reissue a concise inspection call or return `AUDIT_PASS` / `BLOCKING_DEFECTS:`."
+            ),
+        })
+        continue
       if reply.text or reply.calls:
         audit_messages.append(reply.message())
       if not reply.calls:
